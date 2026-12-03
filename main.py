@@ -1,0 +1,119 @@
+"""H3 動画スタジオの入口。準備が済んでいなければ準備画面、済んでいれば ComfyUI を起動して画面を出す。"""
+import ctypes
+import os
+import subprocess
+import sys
+import time
+import traceback
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+from h3studio import APP_NAME, installer, runtime
+from h3studio.comfy_server import ComfyServer
+from h3studio.paths import Home, find_home
+
+_mutexes = []
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def acquire_single_instance(name="H3VideoStudio_single_instance"):
+    """2つ目を開くと ComfyUI が2つ動いてメモリが足りなくなるので、1つだけにする。"""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+    ctypes.set_last_error(0)
+    h = kernel32.CreateMutexW(None, False, name)
+    if ctypes.get_last_error() == 183:                    # ERROR_ALREADY_EXISTS
+        return False
+    _mutexes.append(h)
+    return True
+
+
+def decide(home_dir):
+    if not home_dir or not os.path.isdir(home_dir):
+        return "setup"
+    return "setup" if installer.missing_steps(Home(home_dir)) else "app"
+
+
+def kill_tree(proc):
+    """プロセスを子ごと強制終了する（窓は出さない）。"""
+    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                   capture_output=True, creationflags=NO_WINDOW)
+
+
+def shutdown(app, server, wait=10.0, poll=0.2, kill=kill_tree):
+    """窓を閉じたあとの後始末。生成中の処理が残っていれば少し待ち、まだ生きていれば止めてから ComfyUI を止める。
+    （窓を閉じると root.after の強制終了は動かないので、ここで見届ける）
+    生成処理の後始末で例外が出ても、ComfyUI は必ず止める。"""
+    try:
+        proc = getattr(app, "proc", None) if app is not None else None
+        if proc is not None and proc.poll() is None:
+            t0 = time.time()
+            while proc.poll() is None and time.time() - t0 < wait:
+                time.sleep(poll)
+            if proc.poll() is None:
+                kill(proc)
+    except Exception:
+        pass
+    finally:
+        server.stop()
+
+
+def _log_startup_error(home, text):
+    try:
+        os.makedirs(home.logs, exist_ok=True)
+        with open(os.path.join(home.logs, "startup.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\n" + text + "\n")
+    except OSError:
+        pass
+
+
+def main(argv=None):
+    if not acquire_single_instance():
+        tk.Tk().withdraw()
+        messagebox.showinfo(APP_NAME, f"{APP_NAME} はもう開いています。")
+        return 0
+    home_dir = find_home()
+    if decide(home_dir) == "setup":
+        from h3studio.ui.setup_window import run_setup
+        home = run_setup(home_dir)
+        if home is None:
+            return 0
+    else:
+        home = Home(home_dir)
+    server = None
+    app = None
+    code = 0
+    try:
+        home.ensure_dirs()                    # フォルダやスクリプトの失敗も、日本語の画面で知らせる
+        installer.deploy_scripts(home)
+        server = ComfyServer(home, log_path=os.path.join(home.logs, "comfyui.log"))
+        server.start()
+        runtime.configure(home, server.url)
+        from h3studio.ui.app import App
+        root = tk.Tk()
+        try:
+            ttk.Style().theme_use("vista")
+        except tk.TclError:
+            pass
+        app = App(root, server=server)
+        root.mainloop()
+    except Exception as e:
+        _log_startup_error(home, traceback.format_exc())
+        code = 1
+        try:
+            messagebox.showerror(
+                APP_NAME,
+                f"ComfyUI を起動できませんでした。\n\n{e}\n\n"
+                f"詳しくは {home.logs} のログを見てください。"
+                "もう一度うまくいかないときは、準備をやり直してください。")
+        except Exception:
+            pass
+    finally:
+        if server is not None:
+            shutdown(app, server)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
