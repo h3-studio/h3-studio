@@ -23,7 +23,7 @@ Requires an NVIDIA GPU with 12 GB+ VRAM and 64 GB+ RAM. English prompts give the
 
 ## はじめ方
 
-1. [Releases](../../releases) から `H3動画スタジオ.exe` をダウンロードします。
+1. [Releases](../../releases) から `H3VideoStudio.exe`（表示名「H3動画スタジオ」）をダウンロードします。
 2. ダブルクリックで開きます。「Windows によって PC が保護されました」と出たら、
    「詳細情報」→「実行」を押してください（電子署名をしていないため出ます）。
 3. 準備画面で置き場所を選び、「PCを調べる」→「準備を始める」を押します。始める前に置き場所を確かめる画面が出ます。
