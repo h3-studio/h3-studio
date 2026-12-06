@@ -3,14 +3,15 @@ import json
 
 import pytest
 
-from h3studio.translate import HAS_JA, cached_english, TranslateError, to_english, translate_line
+from h3studio import translate as T
+from h3studio.translate import cached_english, TranslateError, to_english, translate_line
 
 
 def test_no_japanese_passes_through_without_fetch():
     def boom(url):
         raise AssertionError("通信してはいけない")
     assert to_english("A calm lake.", fetch=boom) == "A calm lake."
-    assert not HAS_JA.search("A calm lake.")
+    assert not T.needs_translation("A calm lake.")
 
 
 def test_falls_back_to_second_endpoint():
@@ -21,7 +22,7 @@ def test_falls_back_to_second_endpoint():
         if "clients5" in url:
             raise OSError("busy")
         return [[["calm lake", "静かな湖", None, None]]]
-    assert translate_line("静かな湖", fetch=fetch) == "calm lake"
+    assert translate_line("静かな湖", "ja", fetch=fetch) == "calm lake"
     assert len(urls) == 2
 
 
@@ -103,14 +104,14 @@ def test_mymemory_warning_text_with_200_is_a_failure():
         return {"responseStatus": 200,
                 "responseData": {"translatedText": "MYMEMORY WARNING: YOU USED ALL ..."}}
     with pytest.raises(TranslateError):
-        translate_line("静かな湖", fetch=fetch)
+        translate_line("静かな湖", "ja", fetch=fetch)
 
 
 def test_mymemory_good_answer_is_used():
     def fetch(url):
         _google_down(url)
         return {"responseStatus": 200, "responseData": {"translatedText": "A calm lake"}}
-    assert translate_line("静かな湖", fetch=fetch) == "A calm lake"
+    assert translate_line("静かな湖", "ja", fetch=fetch) == "A calm lake"
 
 
 def test_translation_is_flattened_to_one_line(tmp_path):
@@ -118,3 +119,53 @@ def test_translation_is_flattened_to_one_line(tmp_path):
     assert to_english("静かな湖。風。", cache_path=cp,
                       fetch=lambda u: ["A calm lake.\nWind.\r\n  Birds."]) == "A calm lake. Wind. Birds."
     assert json.load(open(cp, encoding="utf-8")) == {"静かな湖。風。": "A calm lake. Wind. Birds."}
+
+
+def test_detect_source_per_line():
+    assert T.detect_source("赤い傘をさした人") == "ja"
+    assert T.detect_source("红色的雨伞") == "zh-CN"
+    assert T.detect_source("빨간 우산") == "ko"
+    assert T.detect_source("un parapluie rouge") == "auto"
+
+
+def test_needs_translation():
+    assert T.needs_translation("빨간 우산") and T.needs_translation("赤い傘")
+    assert T.needs_translation("café rouge")
+    assert not T.needs_translation("A red umbrella — “quoted” … 3:2")
+
+
+def test_each_line_uses_its_own_language_and_english_lines_are_not_sent():
+    urls = []
+
+    def fetch(url):
+        urls.append(url)
+        return ["X"]
+
+    out = T.to_english("빨간 우산\nA cat.\n红色的雨伞", fetch=fetch)
+    assert out == "X\nA cat.\nX"
+    assert len(urls) == 2
+    assert "sl=ko" in urls[0] and "sl=zh-CN" in urls[1]
+
+
+def test_mymemory_uses_fallback_language_when_unknown():
+    urls = []
+
+    def fetch(url):
+        urls.append(url)
+        if "mymemory" in url:
+            return {"responseStatus": 200, "responseData": {"translatedText": "red umbrella"}}
+        raise OSError("混んでいます")
+
+    assert T.translate_line("parapluie rouge", "auto", "en", fetch, fallback_source="ko") \
+        == "red umbrella"
+    assert "langpair=ko|en" in urls[-1]
+
+
+def test_mymemory_is_skipped_without_a_source_language():
+    def fetch(url):
+        if "mymemory" in url:
+            raise AssertionError("送ってはいけない")
+        raise OSError("混んでいます")
+
+    with pytest.raises(T.TranslateError):
+        T.translate_line("parapluie rouge", "auto", "en", fetch, fallback_source=None)

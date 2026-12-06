@@ -8,7 +8,10 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from h3studio import runtime as R
+from h3studio.scripts.h3s_i18n import _
+from h3studio.scripts import h3s_names as NM
 from h3studio.ui.constants import *  # noqa: F401,F403
+from h3studio.ui.fonts import ui_font
 from h3studio.util import first_number, fmt_mmss, frame_count, natural_key
 
 
@@ -26,7 +29,7 @@ class RatingMixin:
             json.dump(data, open(R.RATINGS, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
             return True
         except Exception as e:
-            messagebox.showerror("エラー", f"評価を保存できませんでした:\n{e}")
+            messagebox.showerror(_("エラー"), _("評価を保存できませんでした:\n{e}", e=e))
             return False
 
     @staticmethod
@@ -38,7 +41,7 @@ class RatingMixin:
         folder = os.path.dirname(path)
         name = os.path.basename(path).lower()
         meta = {"image": "", "prompt": "", "seed": "", "idx": ""}
-        logp = os.path.join(folder, "batch_log.csv")
+        logp = os.path.join(folder, NM.LOG_NAME)
         if os.path.isfile(logp):
             try:
                 import csv
@@ -97,10 +100,10 @@ class RatingMixin:
             root = self.out_root()
             out = base if os.path.isdir(base) else (root if os.path.isdir(root) else None)
         if not out:
-            messagebox.showinfo("動画がありません", "まだ動画が1本も作られていません。")
+            messagebox.showinfo(_("動画がありません"), _("まだ動画が1本も作られていません。"))
             return
 
-        win = self.make_window("videos", "出来た動画", (940, 600))
+        win = self.make_window("videos", _("出来た動画"), (940, 600))
         if win is None:
             return
         win.minsize(760, 440)
@@ -117,8 +120,8 @@ class RatingMixin:
         lb = tk.Listbox(left, height=20, activestyle="dotbox", selectmode="extended",
                         font=("Consolas", 9))
         lb.pack(fill="both", expand=True, pady=4)
-        hint = ttk.Label(left, text="ダブルクリックで再生　／　キー: O=○  X=×  0=評価を消す"
-                                    "（評価すると次の動画へ進みます）", foreground="gray")
+        hint = ttk.Label(left, text=_("ダブルクリックで再生　／　キー: O=○  X=×  0=評価を消す"
+                                      "（評価すると次の動画へ進みます）"), foreground="gray")
         hint.pack(anchor="w")
 
         files = []
@@ -136,7 +139,7 @@ class RatingMixin:
             when = datetime.datetime.fromtimestamp(os.path.getmtime(p)) if os.path.exists(p) \
                 else datetime.datetime.now()
             d = durs.get(p)
-            dtxt = f"{d:5.1f}秒" if d else "  …  "
+            dtxt = _("{sec:5.1f}秒", sec=d) if d else "  …  "
             return f"{mark(p)} {n[:42]:44} {mb:6.1f}MB  {when:%m/%d %H:%M}  {dtxt}"
 
         def redraw_row(i, keep=True):
@@ -150,7 +153,8 @@ class RatingMixin:
         def update_info():
             g = sum(1 for p in files if mark(p) == "○")
             b = sum(1 for p in files if mark(p) == "×")
-            info.configure(text=f"{len(files)} 本　○ {g}　× {b}　未評価 {len(files) - g - b}")
+            info.configure(text=_("{n} 本　○ {g}　× {b}　未評価 {rest}本",
+                                  n=len(files), g=g, b=b, rest=len(files) - g - b))
 
         def load(dirpath):
             where.set(dirpath)
@@ -184,7 +188,7 @@ class RatingMixin:
                     redraw_row(files.index(p))
                 self.msgs.put(("call", apply))
 
-        def play(_=None):
+        def play(_e=None):
             sel = lb.curselection()
             if not sel:
                 return
@@ -192,13 +196,14 @@ class RatingMixin:
                 try:
                     os.startfile(files[i])
                 except Exception as e:
-                    messagebox.showerror("エラー", f"再生できませんでした:\n{e}", parent=win)
+                    messagebox.showerror(_("エラー"), _("再生できませんでした:\n{e}", e=e),
+                                         parent=win)
                     return
 
         def rate(value):
             sel = lb.curselection()
             if not sel:
-                messagebox.showinfo("確認", "評価したい動画を選んでください。", parent=win)
+                messagebox.showinfo(_("確認"), _("評価したい動画を選んでください。"), parent=win)
                 return
             for i in sel:
                 self.set_rating(files[i], value)
@@ -231,7 +236,7 @@ class RatingMixin:
             os.startfile(where.get())
 
         def choose_folder():
-            d = filedialog.askdirectory(title="動画の入ったフォルダ", initialdir=where.get(),
+            d = filedialog.askdirectory(title=_("動画の入ったフォルダ"), initialdir=where.get(),
                                         parent=win)
             if d:
                 load(os.path.normpath(d))
@@ -241,11 +246,13 @@ class RatingMixin:
             if not sel:
                 return
             targets = [files[i] for i in sel]
+            names = "\n".join("  " + os.path.basename(t) for t in targets[:8])
+            if len(targets) > 8:
+                names += "\n  " + _("ほか…")
             if not messagebox.askyesno(
-                    "確認",
-                    f"選んだ {len(targets)} 本の動画ファイルを削除しますか？\n元に戻せません。\n\n"
-                    + "\n".join("  " + os.path.basename(t) for t in targets[:8])
-                    + ("\n  ほか…" if len(targets) > 8 else ""), parent=win):
+                    _("確認"),
+                    _("選んだ {n} 本の動画ファイルを削除しますか？\n元に戻せません。\n\n{names}",
+                      n=len(targets), names=names), parent=win):
                 return
             removed = 0
             for t in targets:
@@ -253,9 +260,10 @@ class RatingMixin:
                     os.remove(t)
                     removed += 1
                 except Exception as e:
-                    messagebox.showerror("エラー", f"削除できませんでした:\n{e}", parent=win)
+                    messagebox.showerror(_("エラー"), _("削除できませんでした:\n{e}", e=e),
+                                         parent=win)
                     break
-            self.write(f"動画を {removed} 本削除しました")
+            self.write(_("動画を {n} 本削除しました", n=removed))
             load(where.get())
             self.refresh_folder()
 
@@ -264,17 +272,17 @@ class RatingMixin:
 
         btns = ttk.Frame(win)
         btns.pack(side="right", fill="y", padx=8, pady=8)
-        ttk.Button(btns, text="再生", command=play).pack(fill="x", pady=3)
-        ttk.Label(btns, text="評価", foreground="gray").pack(anchor="w", pady=(14, 0))
-        ttk.Button(btns, text="○ 良い (O)", command=lambda: rate("good")).pack(fill="x", pady=3)
-        ttk.Button(btns, text="× 悪い (X)", command=lambda: rate("bad")).pack(fill="x", pady=3)
-        ttk.Button(btns, text="評価を消す (0)", command=lambda: rate(None)).pack(fill="x", pady=3)
-        ttk.Button(btns, text="評価の集計…", command=self.open_stats).pack(fill="x", pady=(14, 3))
-        ttk.Button(btns, text="フォルダを開く", command=open_in_explorer).pack(fill="x",
+        ttk.Button(btns, text=_("再生"), command=play).pack(fill="x", pady=3)
+        ttk.Label(btns, text=_("評価"), foreground="gray").pack(anchor="w", pady=(14, 0))
+        ttk.Button(btns, text=_("○ 良い (O)"), command=lambda: rate("good")).pack(fill="x", pady=3)
+        ttk.Button(btns, text=_("× 悪い (X)"), command=lambda: rate("bad")).pack(fill="x", pady=3)
+        ttk.Button(btns, text=_("評価を消す (0)"), command=lambda: rate(None)).pack(fill="x", pady=3)
+        ttk.Button(btns, text=_("評価の集計…"), command=self.open_stats).pack(fill="x", pady=(14, 3))
+        ttk.Button(btns, text=_("フォルダを開く"), command=open_in_explorer).pack(fill="x",
                                                                              pady=(14, 3))
-        ttk.Button(btns, text="別のフォルダ…", command=choose_folder).pack(fill="x", pady=3)
-        ttk.Button(btns, text="削除", command=delete_selected).pack(fill="x", pady=(14, 3))
-        ttk.Button(btns, text="閉じる", command=win.destroy).pack(fill="x", pady=(14, 3))
+        ttk.Button(btns, text=_("別のフォルダ…"), command=choose_folder).pack(fill="x", pady=3)
+        ttk.Button(btns, text=_("削除"), command=delete_selected).pack(fill="x", pady=(14, 3))
+        ttk.Button(btns, text=_("閉じる"), command=win.destroy).pack(fill="x", pady=(14, 3))
 
         load(out)
         if files:
@@ -285,20 +293,20 @@ class RatingMixin:
         """○／× の評価を、プロンプト・設定・画像ごとに集計して見せる。"""
         data = self.load_ratings()
         if not data:
-            messagebox.showinfo("評価の集計", "まだ評価がありません。\n"
-                                             "「出来た動画を見る…」で ○ や × を付けてください。")
+            messagebox.showinfo(_("評価の集計"), _("まだ評価がありません。\n"
+                                               "「出来た動画を見る…」で ○ や × を付けてください。"))
             return
-        win = self.make_window("stats", "評価の集計", (900, 560))
+        win = self.make_window("stats", _("評価の集計"), (900, 560))
         if win is None:
             return
         win.minsize(700, 400)
 
         g_all = sum(1 for e in data.values() if e.get("rating") == "good")
         b_all = sum(1 for e in data.values() if e.get("rating") == "bad")
-        ttk.Label(win, text=f"評価した動画 {len(data)} 本　○ {g_all}　× {b_all}",
-                  font=("", 10, "bold")).pack(anchor="w", padx=10, pady=(8, 2))
-        ttk.Label(win, text="○率の高い順。件数が少ないものは参考程度に。"
-                            "プロンプトの行をダブルクリックすると入力欄に追加します。",
+        ttk.Label(win, text=_("評価した動画 {n} 本　○ {g}　× {b}", n=len(data), g=g_all, b=b_all),
+                  font=ui_font(10, bold=True)).pack(anchor="w", padx=10, pady=(8, 2))
+        ttk.Label(win, text=_("○率の高い順。件数が少ないものは参考程度に。"
+                              "プロンプトの行をダブルクリックすると入力欄に追加します。"),
                   foreground="gray").pack(anchor="w", padx=10)
 
         nb = ttk.Notebook(win)
@@ -331,12 +339,13 @@ class RatingMixin:
             tv.heading("k", text=first_col)
             tv.heading("g", text="○")
             tv.heading("b", text="×")
-            tv.heading("n", text="本数")
-            tv.heading("rate", text="○率")
+            tv.heading("n", text=_("本数"))
+            tv.heading("rate", text=_("○率"))
             tv.column("k", width=width, anchor="w")
-            for c in ("g", "b", "n"):
-                tv.column(c, width=50, anchor="e")
-            tv.column("rate", width=70, anchor="e")
+            for c in ("g", "b"):
+                tv.column(c, width=50, minwidth=50, anchor="e")
+            tv.column("n", width=100, minwidth=90, anchor="e")
+            tv.column("rate", width=110, minwidth=90, anchor="e")
             sb = ttk.Scrollbar(frame, orient="vertical", command=tv.yview)
             tv.configure(yscrollcommand=sb.set)
             tv.pack(side="left", fill="both", expand=True)
@@ -357,18 +366,19 @@ class RatingMixin:
                 return
             text = tv.item(sel[0], "values")[0]
             self.pbox.append([text])
-            self.write("集計からプロンプトを枠に追加しました")
+            self.write(_("集計からプロンプトを枠に追加しました"))
 
-        make_tab("プロンプト別", "プロンプト", prompt_rows, on_double=add_prompt)
+        make_tab(_("プロンプト別"), _("プロンプト"), prompt_rows, on_double=add_prompt)
 
         def setting_key(e):
             if e.get("mp") is None:
                 return None
-            return f"{e.get('mp')}MP / {e.get('seconds')}秒 / {e.get('steps')}ステップ"
-        make_tab("設定別", "設定", tally(setting_key), width=300)
-        make_tab("画像別", "元の画像", tally(lambda e: e.get("image")), width=400)
+            return _("{mp}MP / {seconds}秒 / {steps}ステップ",
+                     mp=e.get("mp"), seconds=e.get("seconds"), steps=e.get("steps"))
+        make_tab(_("設定別"), _("設定"), tally(setting_key), width=300)
+        make_tab(_("画像別"), _("元の画像"), tally(lambda e: e.get("image")), width=400)
 
         row = ttk.Frame(win)
         row.pack(fill="x", padx=8, pady=(0, 8))
-        ttk.Label(row, text=f"保存先: {R.RATINGS}", foreground="gray").pack(side="left")
-        ttk.Button(row, text="閉じる", command=win.destroy).pack(side="right")
+        ttk.Label(row, text=_("保存先: {path}", path=R.RATINGS), foreground="gray").pack(side="left")
+        ttk.Button(row, text=_("閉じる"), command=win.destroy).pack(side="right")

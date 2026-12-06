@@ -28,7 +28,7 @@ def test_query_gpus_ok():
 def test_evaluate_all_ok():
     checks = hw.evaluate([("NVIDIA GeForce RTX 4070 SUPER", 12282)], 63.8, 500)
     assert [c.ok for c in checks] == [True, True, True]
-    assert checks[0].value == "NVIDIA GeForce RTX 4070 SUPER（12GB）"
+    assert checks[0].show_value() == "NVIDIA GeForce RTX 4070 SUPER（12GB）"
 
 
 def test_evaluate_small_gpu_and_ram_and_disk():

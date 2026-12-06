@@ -4,6 +4,7 @@ import json
 import os
 import time
 import tkinter as tk
+from tkinter import ttk
 
 import pytest
 from PIL import Image
@@ -82,7 +83,7 @@ def test_start_batch_command(env):
     root, app = make(appmod)
     try:
         spin(root, 0.5)
-        app.status.set("使えます")
+        app.server_ready = True
         app.start_batch()
         spin(root, 0.8)
         cmd, kw = calls[0]
@@ -147,7 +148,7 @@ def test_translate_on_writes_english_and_starts(env, monkeypatch):
         spin(root, 0.5)
         app.pbox.set_list(["静かな湖"])
         app.translate.set(True)
-        app.status.set("使えます")
+        app.server_ready = True
         app.start_batch()
         app.start_batch()                     # 訳している最中の二重押しは無視される
         spin(root, 1.0)
@@ -156,6 +157,25 @@ def test_translate_on_writes_english_and_starts(env, monkeypatch):
         assert txt.strip() == "A calm lake."
         assert app.pbox.raw() == ["静かな湖"]
         assert got and got[0].endswith("ja_cache.json")
+    finally:
+        root.destroy()
+
+
+def test_korean_prompt_is_translated_too(env, monkeypatch):
+    h, appmod, calls, notes = env
+    from h3studio.ui import mixin_run
+    seen = []
+    monkeypatch.setattr(mixin_run, "to_english",
+                        lambda text, cache_path=None, fallback_source=None: (seen.append(text), "A red umbrella.")[1])
+    root, app = make(appmod)
+    try:
+        app.server_ready = True
+        app.translate.set(True)
+        app.pbox.set_list(["빨간 우산"])
+        app.start_batch()
+        spin(root, 1.0)
+        assert seen and seen[0] == "빨간 우산"
+        assert len(calls) == 1
     finally:
         root.destroy()
 
@@ -175,7 +195,7 @@ def test_translate_failure_blocks_start(env, monkeypatch):
         spin(root, 0.5)
         app.pbox.set_list(["静かな湖"])
         app.translate.set(True)
-        app.status.set("使えます")
+        app.server_ready = True
         app.start_batch()
         spin(root, 1.0)
         assert not calls
@@ -190,7 +210,7 @@ def test_finish_message_distinguishes_abort_and_error(env):
     root, app = make(appmod)
     try:
         spin(root, 0.5)
-        app.status.set("使えます")
+        app.server_ready = True
         app.start_batch()
         spin(root, 0.8)
         notes.clear()
@@ -283,17 +303,17 @@ def test_first_job_estimate_includes_model_loading(env):
         assert app.models_warm is False
         assert app.estimate_one() == pytest.approx(BASE_SECONDS + FIRST_LOAD_SECONDS)
         app.proc = object()
-        app.parse_progress("作る動画 1 本")
+        app.handle_marker("TOTAL", "1")
         app.parse_progress("[1/1] a.png  seed=1  A calm lake.")
         app.tick()
         assert "読み込み" in app.eta_text.get()
-        app.parse_progress("  完了 21.7分")
+        app.handle_marker("DONE", "21.7")
         assert app.models_warm is True
         assert app.durations == []                    # 読み込み込みの1本は平均に入れない
         assert app.estimate_one() == pytest.approx(BASE_SECONDS)
-        app.parse_progress("作る動画 2 本")
+        app.handle_marker("TOTAL", "2")
         app.parse_progress("[1/2] a.png  seed=1  A calm lake.")
-        app.parse_progress("  完了 3.5分")
+        app.handle_marker("DONE", "3.5")
         assert app.durations == [pytest.approx(210)]  # 2本目からは実測
         app.proc = None
     finally:
@@ -342,7 +362,7 @@ def test_suffix_is_passed_saved_and_can_be_turned_off(env):
     try:
         spin(root, 0.5)
         app.suffix.set("Full body shot,\n fixed camera.")
-        app.status.set("使えます")
+        app.server_ready = True
         app.start_batch()
         spin(root, 0.8)
         cmd = calls[-1][0]
@@ -374,10 +394,401 @@ def test_japanese_suffix_is_translated_too(env, monkeypatch):
         app.pbox.set_list(["A calm lake."])
         app.suffix.set("全身を映す")
         app.translate.set(True)
-        app.status.set("使えます")
+        app.server_ready = True
         app.start_batch()
         spin(root, 1.0)
         cmd = calls[-1][0]
         assert cmd[cmd.index("--suffix") + 1] == "Full body shot."
+    finally:
+        root.destroy()
+
+
+def test_old_japanese_folders_keep_being_used(env, tmp_path):
+    h, appmod, calls, notes = env
+    root, app = make(appmod)
+    try:
+        folder = app.folder.get()
+        assert app.base_out_dir(folder) == os.path.join(folder, "videos")
+        os.makedirs(os.path.join(folder, "動画", "まとめ"))
+        assert app.base_out_dir(folder) == os.path.join(folder, "動画")
+        assert app.merge_base_dir(folder) == os.path.join(folder, "動画", "まとめ")
+    finally:
+        root.destroy()
+
+
+def test_paste_numbers_continue_after_old_names(env, tmp_path):
+    h, appmod, calls, notes = env
+    root, app = make(appmod)
+    try:
+        d = tmp_path / "paste"
+        d.mkdir()
+        (d / "貼り付け_001.png").write_bytes(b"x")
+        (d / "貼り付け_002.png").write_bytes(b"x")
+        assert os.path.basename(app.unique_path(str(d), ".png")) == "pasted_003.png"
+    finally:
+        root.destroy()
+
+
+def test_markers_drive_progress_and_are_hidden(env):
+    h, appmod, calls, notes = env
+    root, app = make(appmod)
+    try:
+        app.proc = FakeProc()
+        for ln in ["[TOTAL] 2", "[1/2] a.png  seed=1  A calm lake.", "[ACTIVE] a.png",
+                   "\r[WORKING]   [1/2] a.png 生成中… 0分03秒",
+                   "[WORKING]   [1/2] a.png 生成中… 0分06秒",
+                   "  完了 4.1分", "[DONE] 4.1", "[JOB] abc"]:
+            app.msgs.put(("line", ln))
+        spin(root, 0.6)
+        log = app.log.get("1.0", "end")
+        for mark in ("[TOTAL]", "[ACTIVE]", "[DONE]", "[JOB]", "[WORKING]"):
+            assert mark not in log
+        assert log.count("生成中…") == 1                 # 同じ行を上書きしている
+        assert app.total_jobs == 2 and app.done_jobs == 1
+        assert app.cur_job_id == "abc"
+        app.msgs.put(("line", "[FAILED]"))
+        spin(root, 0.4)
+        assert app.active_name is None or app.active_name not in app.done_names
+    finally:
+        app.proc = None
+        root.destroy()
+
+
+def test_old_display_values_in_settings_are_read_as_values(env):
+    h, appmod, calls, notes = env
+    d = json.load(open(h.settings, encoding="utf-8"))
+    d.update({"mp": "0.6 (きれい)", "steps": "12 (試作)"})
+    json.dump(d, open(h.settings, "w", encoding="utf-8"), ensure_ascii=False)
+    root, app = make(appmod)
+    try:
+        spin(root, 0.3)
+        app.save_settings()
+        saved = json.load(open(h.settings, encoding="utf-8"))
+        assert saved["mp"] == "0.6" and saved["steps"] == "12"
+        assert app.mp.get() == "0.6 (きれい)"
+    finally:
+        root.destroy()
+
+
+def test_sort_key_of_labels():
+    from h3studio.ui import constants as C
+    assert C.sort_key_of("古い順") == "old"
+    assert C.sort_key_of("何か") == "new"
+    assert C.mp_choices()[2] == "0.4 (標準)"
+    assert C.step_choices() == ["12 (試作)", "15", "20 (標準)", "25"]
+
+
+def test_start_needs_server_ready_flag(env, monkeypatch):
+    h, appmod, calls, notes = env
+    root, app = make(appmod)
+    try:
+        app.server_ready = False
+        app.start_batch()
+        assert calls == []
+        app.server_ready = True
+        app.start_batch()
+        assert len(calls) == 1
+        assert calls[0][0][calls[0][0].index("--mp") + 1] == "0.4"
+    finally:
+        root.destroy()
+
+
+def test_language_menu_saves_and_restarts(env, monkeypatch):
+    h, appmod, calls, notes = env
+    from h3studio.paths import lang_path
+    from h3studio.scripts import h3s_i18n as I
+    root, app = make(appmod)
+    destroyed = []
+    monkeypatch.setattr(app.root, "destroy", lambda: destroyed.append(1))
+    try:
+        app.change_language("en")
+        assert I.read_language_file(lang_path()) == "en"
+        assert app.restart_requested is True and destroyed == [1]
+    finally:
+        tk.Tk.destroy(root)
+
+
+def test_language_change_while_running_waits_for_next_start(env, monkeypatch):
+    h, appmod, calls, notes = env
+    from h3studio.paths import lang_path
+    from h3studio.scripts import h3s_i18n as I
+    root, app = make(appmod)
+    try:
+        app.proc = FakeProc()
+        app.change_language("ko")
+        assert I.read_language_file(lang_path()) == "ko"
+        assert not getattr(app, "restart_requested", False)
+        assert I.current_language() == "ja"
+    finally:
+        app.proc = None
+        root.destroy()
+
+
+def test_menu_has_language_entries(env):
+    h, appmod, calls, notes = env
+    root, app = make(appmod)
+    try:
+        bar = root.nametowidget(root.cget("menu"))
+        labels = [bar.entrycget(i, "label") for i in range(bar.index("end") + 1)
+                  if bar.type(i) != "tearoff"]
+        assert "言語 / Language" in labels
+        idx = [i for i in range(bar.index("end") + 1) if bar.type(i) != "tearoff"]
+        lm = bar.nametowidget(bar.entrycget(idx[labels.index("言語 / Language")], "menu"))
+        names = [lm.entrycget(i, "label") for i in range(lm.index("end") + 1)]
+        assert names == ["日本語", "English", "简体中文", "한국어"]
+    finally:
+        root.destroy()
+
+
+def test_language_change_cancelled_while_running_is_saved(env):
+    h, appmod, calls, notes = env
+    from h3studio.paths import lang_path
+    from h3studio.scripts import h3s_i18n as I
+    root, app = make(appmod)
+    try:
+        app.proc = FakeProc()
+        app.change_language("ko")
+        assert app.lang_var.get() == "ja"
+        assert I.read_language_file(lang_path()) == "ko"
+        app.change_language("ja")
+        assert I.read_language_file(lang_path()) == "ja"
+    finally:
+        app.proc = None
+        root.destroy()
+
+
+@pytest.mark.parametrize("code,title", [("en", "H3 Video Studio"), ("zh-CN", "H3 视频工作室"),
+                                        ("ko", "H3 동영상 스튜디오")])
+def test_main_window_has_no_japanese_in_other_languages(env, tmp_path, code, title):
+    from gui_texts import leftovers
+    from h3studio.scripts import h3s_i18n as I
+    h, appmod, calls, notes = env
+    folder = tmp_path / "images"
+    folder.mkdir()
+    Image.new("RGB", (64, 48), "red").save(folder / "a.png")
+    d = json.load(open(h.settings, encoding="utf-8"))
+    d["folder"] = str(folder)
+    json.dump(d, open(h.settings, "w", encoding="utf-8"))
+    I.set_language(code)
+    root, app = make(appmod)
+    try:
+        spin(root, 0.8)
+        assert title in root.title()
+        assert leftovers(root, code) == []
+    finally:
+        root.destroy()
+
+
+@pytest.mark.parametrize("code", ["en", "zh-CN", "ko"])
+def test_label_widgets_have_no_clipping_fixed_width(env, code):
+    from h3studio.scripts import h3s_i18n as I
+    h, appmod, calls, notes = env
+    I.set_language(code)
+    root, app = make(appmod)
+    try:
+        spin(root, 0.3)
+        bad = []
+
+        def walk(w):
+            for c in w.winfo_children():
+                if c.winfo_class() in ("TButton", "TLabel"):
+                    try:
+                        txt = str(c.cget("text"))
+                        if 0 < int(c.cget("width") or 0) < len(txt):
+                            bad.append(str(c.cget("text")))
+                    except (tk.TclError, ValueError):
+                        pass
+                walk(c)
+        walk(root)
+        assert bad == []
+    finally:
+        root.destroy()
+
+
+@pytest.mark.parametrize("code", ["en", "ko"])
+def test_folder_and_output_messages_in_other_languages(env, tmp_path, monkeypatch, code):
+    pytest.importorskip("PIL.ImageGrab")
+    from gui_texts import JP
+    from h3studio.scripts import h3s_i18n as I
+    h, appmod, calls, notes = env
+    from h3studio.ui import mixin_folder, mixin_output
+    shown = []
+    for fn in ("showinfo", "showwarning", "showerror"):
+        monkeypatch.setattr(mixin_folder.messagebox, fn,
+                            lambda title, msg, **k: shown.append(title + msg))
+    monkeypatch.setattr(mixin_output.messagebox, "showerror",
+                        lambda title, msg, **k: shown.append(title + msg))
+    monkeypatch.setattr(mixin_folder, "ImageGrab",
+                        type("G", (), {"grabclipboard": staticmethod(lambda: None)}))
+    dialogs = []
+    monkeypatch.setattr(mixin_folder.filedialog, "askopenfilename",
+                        lambda **k: dialogs.append(str(k["title"]) + str(k["filetypes"])) or "")
+    monkeypatch.setattr(mixin_folder.filedialog, "askdirectory",
+                        lambda **k: dialogs.append(str(k["title"])) or "")
+    monkeypatch.setattr(mixin_output.filedialog, "askdirectory",
+                        lambda **k: dialogs.append(str(k["title"])) or "")
+    I.set_language(code)
+    root, app = make(appmod)
+    try:
+        app.folder.set(str(tmp_path))
+        app.update_outdir_note()
+        app.paste_images()                       # クリップボードが空 → 知らせが出る
+        app.on_datefolder()
+        app.on_inside()
+        app.on_show_thumbs()
+        app.on_show_thumbs()
+        app.reset_outdir()
+        app.pick_by_image()
+        app.pick_folder()
+        app.pick_outdir()
+        app.pick_merge_dir()
+        app.proc = object()
+        app.paste_images()                       # 生成中 → 知らせが出る
+        app.proc = None
+        texts = shown + dialogs + [app.outdir_note.get(), app.merge_note.get(),
+                                   app.where_note.get(), app.log.get("1.0", "end")]
+        assert len(shown) >= 2
+        assert [t for t in texts if JP.search(t.replace(str(tmp_path), ""))] == []
+    finally:
+        root.destroy()
+
+
+OPENERS = ("open_library", "open_videos", "open_stats")
+
+
+def _tree_values(w):
+    out = []
+    if isinstance(w, ttk.Treeview):
+        for iid in w.get_children():
+            out += [str(x) for x in w.item(iid)["values"]]
+    for c in w.winfo_children():
+        out += _tree_values(c)
+    return out
+
+
+def _comboboxes(w):
+    out = [w] if isinstance(w, ttk.Combobox) else []
+    for c in w.winfo_children():
+        out += _comboboxes(c)
+    return out
+
+
+def _listbox_rows(w):
+    rows = []
+    if isinstance(w, tk.Listbox):
+        rows += [str(x) for x in w.get(0, "end")]
+    for c in w.winfo_children():
+        rows += _listbox_rows(c)
+    return rows
+
+
+@pytest.mark.parametrize("code", ["en", "zh-CN", "ko"])
+def test_library_and_rating_windows_in_other_languages(env, tmp_path, monkeypatch, code):
+    from gui_texts import JP, KANA, leftovers
+    from h3studio.scripts import h3s_i18n as I
+    from h3studio.ui import mixin_ratings
+    h, appmod, calls, notes = env
+    monkeypatch.setattr(mixin_ratings.filedialog, "askdirectory",
+                        lambda **k: str(tmp_path / "vids"))
+    shim = type("ThreadShim", (), {"Thread": staticmethod(
+        lambda *a, **k: type("T", (), {"start": lambda self: None})())})
+    monkeypatch.setattr(mixin_ratings, "threading", shim)
+    vids = tmp_path / "vids"
+    vids.mkdir()
+    for n in ("a_001.mp4", "a_002.mp4"):
+        (vids / n).write_bytes(b"x" * 2048)
+    I.set_language(code)
+    root, app = make(appmod)
+    try:
+        spin(root, 0.5)
+        app.save_library([{"text": "A calm lake.", "saved": "2026-12-01 10:00", "count": 3},
+                          {"text": "A busy street.", "saved": "2026-12-02 11:00", "count": 1}])
+        app.save_ratings({
+            "k1": {"prompt": "A calm lake.", "rating": "good", "mp": 0.4, "seconds": 5,
+                   "steps": 20, "image": "a.png"},
+            "k2": {"prompt": "A calm lake.", "rating": "bad", "mp": 0.4, "seconds": 5,
+                   "steps": 20, "image": "a.png"}})
+        app.open_library()
+        app.open_videos(folder=str(vids))
+        app.open_stats()
+        spin(root, 0.5)
+        old_combo_width = ttk.Combobox(root, values=["x"], width=12).winfo_reqwidth()
+        pat = JP if code != "zh-CN" else KANA
+        seen = 0
+        for win in app.windows.values():
+            if win is not None and win.winfo_exists():
+                seen += 1
+                assert leftovers(win, code) == [], win.title()
+                assert [r for r in _listbox_rows(win) if pat.search(r)] == [], win.title()
+                assert [v for v in _tree_values(win) if pat.search(v)] == [], win.title()
+                for cb in _comboboxes(win):
+                    assert cb.winfo_reqwidth() >= old_combo_width, win.title()
+        assert seen == 3
+        app.set_rating(str(vids / "a_001.mp4"), "good")
+        saved = json.load(open(runtime.RATINGS, encoding="utf-8"))
+        assert {e["rating"] for e in saved.values()} <= {"good", "bad"}
+    finally:
+        root.destroy()
+
+
+@pytest.mark.parametrize("code", ["en", "ko"])
+def test_run_messages_in_other_languages(env, tmp_path, monkeypatch, code):
+    from gui_texts import JP
+    from h3studio.scripts import h3s_i18n as I
+    h, appmod, calls, notes = env
+    from h3studio.ui import mixin_run
+    shown = []
+    for fn in ("showinfo", "showwarning", "showerror"):
+        monkeypatch.setattr(mixin_run.messagebox, fn,
+                            lambda title, msg, **k: shown.append(title + msg))
+    I.set_language(code)
+    root, app = make(appmod)
+    try:
+        app.server_ready = False
+        app.start_batch()                          # 「準備ができるまで待って」の窓
+        app.server_ready = True
+        app.start_batch()                          # 生成を始める（偽物の Popen）
+        app.toggle_stop_after()
+        app.toggle_stop_after()
+        app.skip_current()
+        app.msgs.put(("done", ""))
+        spin(root, 0.8)
+        log = app.log.get("1.0", "end").replace(app.folder.get(), "")
+        texts = shown + [log, app.eta_text.get()] + [b for t, b in notes]
+        bad = [t for t in texts if JP.search(t.replace(str(tmp_path), ""))]
+        assert bad == []
+    finally:
+        app.proc = None
+        root.destroy()
+
+
+@pytest.mark.parametrize("code", ["ja", "en", "zh-CN", "ko"])
+def test_main_window_widgets_are_not_squeezed(env, code):
+    """狭い画面（976px幅）でも、ボタン・ラベル・プルダウンの文字が切れない。"""
+    from h3studio.scripts import h3s_i18n as I
+    from h3studio.ui.constants import text_width
+    h, appmod, calls, notes = env
+    I.set_language(code)
+    root, app = make(appmod)
+    try:
+        root.geometry("976x1300+0+0")
+        spin(root, 0.5)
+        squeezed = []
+
+        def walk(w):
+            for c in w.winfo_children():
+                cls = c.winfo_class()
+                if c.winfo_ismapped():
+                    if cls in ("TButton", "TCheckbutton", "TLabel"):
+                        if str(c.cget("text")) and c.winfo_width() < c.winfo_reqwidth() - 2:
+                            squeezed.append((str(c.cget("text")), c.winfo_width(),
+                                             c.winfo_reqwidth()))
+                    elif cls == "TCombobox":
+                        longest = max((text_width(str(v)) for v in c.cget("values")), default=0)
+                        if int(c.cget("width")) < longest:
+                            squeezed.append(("combobox", int(c.cget("width")), longest))
+                walk(c)
+        walk(root)
+        assert squeezed == []
     finally:
         root.destroy()

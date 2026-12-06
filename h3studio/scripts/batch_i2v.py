@@ -34,6 +34,15 @@ import time
 import urllib.error
 import urllib.request
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import h3s_names as NM  # noqa: E402
+import h3s_i18n  # noqa: E402
+from h3s_i18n import _  # noqa: E402
+
+h3s_i18n.init_from_env()
+
 SERVER = os.environ.get("H3S_SERVER", "http://127.0.0.1:8188")
 COMFY = os.environ.get("H3S_COMFY_DIR") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "ComfyUI")
@@ -50,7 +59,7 @@ AUDIO_VAE = "minimax_h3_audio_vae_fp32.safetensors"
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 # 行頭の「1,」「2、」「3.」「4)」「- 」などの箇条書き記号
-NUMBERING = re.compile(r"^\s*(?:[0-9０-９]+\s*[.,、．，)）:：]|[-・*])\s*")
+NUMBERING = re.compile(r"^\s*(?:[0-9０-９]+\s*[.,、．，)）:：]|[-・*])\s*")  # i18n-ok
 
 
 
@@ -95,7 +104,6 @@ def stop_after_requested():
 
 
 FFMPEG_CANDIDATES = [os.path.join(FFBIN, "ffmpeg.exe")] if FFBIN else []
-CHAIN_MARK = "前の動画から"     # batch_log.csv の「元の画像」列に書く印
 
 
 def find_ffmpeg():
@@ -109,7 +117,7 @@ def extract_last_frame(video, out_png):
     """動画の最後の場面を PNG にする。成功なら None、失敗なら理由を返す。"""
     ff = find_ffmpeg()
     if not ff:
-        return "ffmpeg が見つかりません"
+        return _("ffmpeg が見つかりません")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         # 最後の1秒を読み、1枚ずつ上書きしていくので、残るのは最後のフレーム
@@ -120,7 +128,7 @@ def extract_last_frame(video, out_png):
     except Exception as e:
         return str(e)
     if r.returncode != 0 or not os.path.isfile(out_png):
-        return (r.stderr or "最後の場面を取り出せませんでした").strip()[-300:]
+        return (r.stderr or _("最後の場面を取り出せませんでした")).strip()[-300:]
     return None
 
 
@@ -139,7 +147,7 @@ def load_done(scan_dirs, image_folder=None):
     """
     done = {}      # (画像, プロンプト, 案, つなげたか, 枠番号) → 動画の場所
     for d in scan_dirs:
-        p = os.path.join(d, "batch_log.csv")
+        p = os.path.join(d, NM.LOG_NAME)
         if not os.path.isfile(p):
             continue
         try:
@@ -147,7 +155,7 @@ def load_done(scan_dirs, image_folder=None):
         except Exception:
             continue
         for r in rows:
-            if len(r) < 9 or r[6] != "成功":
+            if len(r) < 9 or not NM.is_ok(r[6]):
                 continue
             if image_folder and len(r) > 11 and r[11] and not same_dir(r[11], image_folder):
                 continue
@@ -164,7 +172,7 @@ def load_done(scan_dirs, image_folder=None):
             if not alive:
                 continue
             var = int(r[9]) if len(r) > 9 and r[9].strip().isdigit() else 1
-            chained = len(r) > 10 and r[10] == CHAIN_MARK
+            chained = len(r) > 10 and NM.is_chain(r[10])
             # つなげて作った動画は、前の動画しだいで中身が変わるので、枠の番号も区別する
             # （同じ文のプロンプトが2つあっても、別の動画として扱う）
             pos = int(r[2]) if chained and r[2].strip().isdigit() else None
@@ -275,7 +283,7 @@ def api(path, payload=None, timeout=30):
 def wait_for(pid, label):
     t0 = time.time()
     while True:
-        for _ in range(6):        # 0.5秒ごとに中止の合図を見る
+        for _i in range(6):        # 0.5秒ごとに中止の合図を見る
             time.sleep(0.5)
             if stop_requested():
                 raise StopRequested()
@@ -289,7 +297,7 @@ def wait_for(pid, label):
                 msg = ""
                 for m in st.get("messages", []):
                     if m[0] == "execution_interrupted":
-                        return "skipped", elapsed, "中断されたので次へ進みました"
+                        return "skipped", elapsed, _("中断されたので次へ進みました")
                     if m[0] == "execution_error":
                         msg = f"{m[1].get('node_type')}: {m[1].get('exception_message')}"
                 return False, elapsed, msg.strip()[:300]
@@ -300,7 +308,8 @@ def wait_for(pid, label):
                         files.append(os.path.join(f.get("subfolder", ""), f.get("filename", "")))
             return True, elapsed, ";".join(files)
         e = int(time.time() - t0)
-        print(f"\r  {label} 生成中… {e // 60}分{e % 60:02d}秒", end="", flush=True)
+        print("\r[WORKING]   " + _("{label} 生成中… {m}分{s:02d}秒", label=label, m=e // 60, s=e % 60),
+              end="", flush=True)
 
 
 def cancel_job(pid):
@@ -316,17 +325,17 @@ def cancel_job(pid):
     if pid in running:
         try:
             api("/interrupt", {}, timeout=10)
-            print("  生成中のジョブを中断しました。")
+            print("  " + _("生成中のジョブを中断しました。"))
         except Exception:
             pass
     elif any(x[1] == pid for x in q.get("queue_pending", [])):
         try:
             api("/queue", {"delete": [pid]}, timeout=10)
-            print("  待機中のジョブを取り消しました。")
+            print("  " + _("待機中のジョブを取り消しました。"))
         except Exception:
             pass
     else:
-        print("  実行中のジョブは他の処理のものなので、そのままにしました。")
+        print("  " + _("実行中のジョブは他の処理のものなので、そのままにしました。"))
 
 
 def resolve_prompts(img_path, folder_list, folder_single, cli_prompt):
@@ -335,17 +344,17 @@ def resolve_prompts(img_path, folder_list, folder_single, cli_prompt):
     if os.path.isfile(stem + ".prompts.txt"):
         got = parse_prompt_list(stem + ".prompts.txt")
         if got:
-            return got, "個別prompts.txt"
+            return got, NM.SRC_IMAGE_LIST
     if os.path.isfile(stem + ".txt"):
         got = read_text(stem + ".txt").strip()
         if got:
-            return [got], "個別txt"
+            return [got], NM.SRC_IMAGE_TXT
     if folder_list:
-        return list(folder_list), "prompts.txt"
+        return list(folder_list), NM.SRC_FOLDER_LIST
     if folder_single:
-        return [folder_single], "prompt.txt"
+        return [folder_single], NM.SRC_FOLDER_TXT
     if cli_prompt:
-        return [cli_prompt], "共通"
+        return [cli_prompt], NM.SRC_COMMON
     return [], None
 
 
@@ -377,7 +386,7 @@ class SafeOut:
 def main():
     sys.stdout = SafeOut(sys.stdout)
     sys.stderr = SafeOut(sys.stderr)
-    ap = argparse.ArgumentParser(description="フォルダ内の画像を順番に H3 で動画化")
+    ap = argparse.ArgumentParser(description="フォルダ内の画像を順番に H3 で動画化")  # i18n-ok
     ap.add_argument("folder", nargs="?")
     ap.add_argument("--prompt", default=None, help="全画像共通のプロンプト")
     ap.add_argument("--mp", type=float, default=0.4, help="メガピクセル (推奨0.4〜0.6)")
@@ -415,38 +424,38 @@ def main():
     suffix = " ".join(args.suffix.split())     # 改行や続く空白は1つにまとめる
 
     if not args.folder:
-        print("画像の入ったフォルダを指定してください。")
+        print(_("画像の入ったフォルダを指定してください。"))
         return 1
     folder = os.path.abspath(args.folder.strip('"'))
     if not os.path.isdir(folder):
-        print("フォルダが見つかりません:", folder)
+        print(_("フォルダが見つかりません: {folder}", folder=folder))
         return 1
 
     try:
         api("/system_stats", timeout=5)
     except Exception:
-        print("ComfyUI に接続できません。H3 動画スタジオを開き直してください。")
+        print(_("ComfyUI に接続できません。H3 動画スタジオを開き直してください。"))
         return 1
 
     if args.mp < 0.2:
-        print(f"注意: メガピクセル {args.mp} は低すぎます。0.2 未満だと緑の光のノイズが出ます。")
+        print(_("注意: メガピクセル {mp} は低すぎます。0.2 未満だと緑の光のノイズが出ます。", mp=args.mp))
     if args.mp > 1.05:
-        print(f"注意: メガピクセル {args.mp} は H3 のネイティブ上限(約1.0)を超えています。")
+        print(_("注意: メガピクセル {mp} は H3 のネイティブ上限(約1.0)を超えています。", mp=args.mp))
 
     images = sorted([f for f in os.listdir(folder)
                      if f.lower().endswith(IMAGE_EXTS)
                      and os.path.isfile(os.path.join(folder, f))], key=natural_key)
     if not images:
-        print("画像が見つかりません:", folder)
+        print(_("画像が見つかりません: {folder}", folder=folder))
         return 1
 
     skip = read_skip_list(folder)
     if skip:
         before = len(images)
         images = [f for f in images if f.lower() not in skip]
-        print(f"skip.txt により {before - len(images)} 枚を除外しました。")
+        print(_("skip.txt により {n} 枚を除外しました。", n=before - len(images)))
         if not images:
-            print("すべての画像が除外されています。")
+            print(_("すべての画像が除外されています。"))
             return 1
 
     folder_list = []
@@ -459,7 +468,7 @@ def main():
     cli_prompt = args.prompt
     if any(not resolve_prompts(os.path.join(folder, f), folder_list, folder_single, cli_prompt)[0]
            for f in images):
-        print("プロンプトが見つからない画像があります。プロンプトを入れてから始めてください。")
+        print(_("プロンプトが見つからない画像があります。プロンプトを入れてから始めてください。"))
         return 1
 
     # 実行する組み合わせ (画像 × プロンプト) を先に作る
@@ -485,9 +494,9 @@ def main():
     # 出来ている動画は「今回の保存先」と「この画像フォルダ」の組み合わせでだけ探す。
     # 保存先（日付フォルダを含む）か画像フォルダが変われば、同じ画像でも何度でも作れる
     if move_after:
-        print(f"保存先: {out_dir}（生成後にここへ移します）")
+        print(_("保存先: {out}（生成後にここへ移します）", out=out_dir))
     elif args.outdir:
-        print(f"保存先: {out_dir}")
+        print(_("保存先: {out}", out=out_dir))
     done_set = load_done([os.path.normpath(out_dir)], folder)
     jobs = []
     for img in images:
@@ -496,7 +505,7 @@ def main():
         stem = safe_name(os.path.splitext(img)[0])
         count = max(1, args.count)
         # 案ごとに別のseed。同じ案番号どうしはプロンプトが違っても同じseed（比べやすい）
-        seeds_for_image = [random.randint(0, 2**50) for _ in range(count)]
+        seeds_for_image = [random.randint(0, 2**50) for _i in range(count)]
         for idx, prompt in enumerate(prompts, 1):
             base_name = stem if len(prompts) == 1 else f"{stem}_p{idx}"
             for k in range(1, count + 1):
@@ -536,13 +545,18 @@ def main():
                   ensure_ascii=False)
     except Exception:
         pass
-    print(f"フォルダ: {folder}")
-    print(f"画像 {len(images)} 枚 / {args.mp}MP / {length}フレーム({length / 24:.1f}秒) / "
-          f"steps={args.steps} / 音声{'なし' if args.silent else 'あり'}")
+    print(_("フォルダ: {folder}", folder=folder))
+    if args.silent:
+        print(_("画像 {n} 枚 / {mp}MP / {frames}フレーム({sec:.1f}秒) / steps={steps} / 音声なし",
+                n=len(images), mp=args.mp, frames=length, sec=length / 24, steps=args.steps))
+    else:
+        print(_("画像 {n} 枚 / {mp}MP / {frames}フレーム({sec:.1f}秒) / steps={steps} / 音声あり",
+                n=len(images), mp=args.mp, frames=length, sec=length / 24, steps=args.steps))
     nprompts = max(j["of"] for j in jobs)
     if nprompts > 1:
         per = nprompts * max(1, args.count)
-        print(f"プロンプト {nprompts} 種類（1枚の画像につき、プロンプト1から順に {per} 本ずつ作ります）:")
+        print(_("プロンプト {n} 種類（1枚の画像につき、プロンプト1から順に {per} 本ずつ作ります）:",
+                n=nprompts, per=per))
         first = jobs[0]["img"]
         for j in jobs:      # 最初の画像の、案1だけを並べる（＝プロンプトの一覧）
             if j["img"] != first:
@@ -552,15 +566,17 @@ def main():
             body = j["prompt"].replace("\n", " ")
             print(f"  {j['idx']}. {body[:60]}{'…' if len(body) > 60 else ''}")
     if args.chain and nprompts > 1:
-        print("つなげて作る: プロンプト2からは、前のプロンプトの動画の最後の場面を元に作ります。")
+        print(_("つなげて作る: プロンプト2からは、前のプロンプトの動画の最後の場面を元に作ります。"))
     if suffix:
-        print(f"全部のプロンプトの末尾に足す文: {suffix}")
-    print(f"作る動画 {len(todo)} 本（スキップ {len(jobs) - len(todo)} 本）  出力先: {out_dir}")
+        print(_("全部のプロンプトの末尾に足す文: {suffix}", suffix=suffix))
+    print(_("作る動画 {n} 本（スキップ {skipped} 本）  出力先: {out}",
+            n=len(todo), skipped=len(jobs) - len(todo), out=out_dir))
+    print(f"[TOTAL] {len(todo)}")
     print("-" * 60)
 
     input_sub = os.path.join(INPUT_DIR, "batch", fname)
     os.makedirs(input_sub, exist_ok=True)
-    log_path = os.path.join(out_dir, "batch_log.csv")
+    log_path = os.path.join(out_dir, NM.LOG_NAME)
     new_log = not os.path.exists(log_path)
 
     done = skipped = failed = jumped = 0
@@ -573,9 +589,7 @@ def main():
     with open(log_path, "a", newline="", encoding="utf-8-sig") as lf:
         log = csv.writer(lf)
         if new_log:
-            log.writerow(["日時", "画像", "プロンプト番号", "プロンプト", "seed",
-                          "プロンプト元", "結果", "所要秒", "出力/エラー", "案", "元の画像",
-                          "画像フォルダ", "末尾に足した文"])
+            log.writerow(NM.LOG_HEADER)
         n = 0
         last_video = {}     # (画像, 案) → (プロンプト番号, 出来た動画)。つなげて作るときに使う
         merge_base = os.path.abspath(args.basedir.strip('"')) if args.basedir else out_dir
@@ -596,20 +610,28 @@ def main():
                 if here not in sys.path:
                     sys.path.insert(0, here)
                 import join_videos
-                print(f"  {img}" + (f" の組{var}" if nvars > 1 else " の分") + "を1本にまとめます…")
+                if nvars > 1:
+                    print("  " + _("{img} の組{var}を1本にまとめます…", img=img, var=var))
+                else:
+                    print("  " + _("{img} の分を1本にまとめます…", img=img))
                 with contextlib.redirect_stdout(io.StringIO()):   # 結合の細かい表示は出さない
                     results = join_videos.merge_image(merge_base, img, of, var=var,
                                                       many=nvars > 1, dest=merge_dest)
                 if not results:
-                    print("  まとめる動画が見つかりませんでした")
+                    print("  " + _("まとめる動画が見つかりませんでした"))
                 for var, out, note in results:
-                    tag = f"（案{var}）" if len(results) > 1 else ""
-                    if out:
-                        print(f"  → まとめました{tag}: {os.path.basename(out)}（{note}）")
+                    many = len(results) > 1
+                    if out and many:
+                        print("  → " + _("まとめました（案{var}）: {name}（{note}）",
+                                        var=var, name=os.path.basename(out), note=note))
+                    elif out:
+                        print("  → " + _("まとめました: {name}（{note}）", name=os.path.basename(out), note=note))
+                    elif many:
+                        print("  → " + _("（案{var}）{note}", var=var, note=note))
                     else:
-                        print(f"  → {tag}{note}")
+                        print(f"  → {note}")
             except Exception as e:
-                print(f"  まとめられませんでした: {e}")
+                print("  " + _("まとめられませんでした: {err}", err=e))
 
         for j in jobs:
             if (j["img"], j["var"]) != (cur_img, cur_var):   # 次の組に移る前に、前の組をまとめる
@@ -619,18 +641,18 @@ def main():
                 cur_var, cur_vars = j["var"], j.get("vars", 1)
             if stop_requested():        # 次の1本に入る前にも中止を確認する
                 print()
-                print("中止します…")
+                print(_("中止します…"))
                 interrupted = True
                 break
             if stop_after_requested() and not j["skip"]:
                 print()
-                print("予約どおり、ここで停止します（作りかけの動画はありません）。")
+                print(_("予約どおり、ここで停止します（作りかけの動画はありません）。"))
                 interrupted = True
                 paused = True
                 break
             chain_key = (j["img"], j["var"])
             if j["skip"]:
-                print(f"[-] {j['name']} … 出力済みのためスキップ")
+                print("[-] " + _("{name} … 出力済みのためスキップ", name=j["name"]))
                 skipped += 1
                 last_video[chain_key] = (j["idx"], j["done_path"])
                 continue
@@ -639,16 +661,16 @@ def main():
             if j["of"] > 1:
                 label += f" ({j['idx']}/{j['of']})"
             if j.get("vars", 1) > 1:
-                label += f" (案{j['var']}/{j['vars']})"
+                label += " " + _("(案{v}/{n})", v=j["var"], n=j["vars"])
 
-            start_mark = CHAIN_MARK if j["chain"] else "画像"
+            start_mark = NM.START_CHAIN if j["chain"] else NM.START_IMAGE
             if j["chain"]:
                 prev = last_video.get(chain_key)
                 if not prev or prev[0] != j["idx"] - 1 or not prev[1]:
-                    why = "前のプロンプトの動画が無いため、つなげて作れません"
+                    why = _("前のプロンプトの動画が無いため、つなげて作れません")
                     print(f"{label}  {why}")
                     log.writerow([datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), j["img"],
-                                  j["idx"], j["prompt"], j["seed"], j["src"], "失敗", "", why,
+                                  j["idx"], j["prompt"], j["seed"], j["src"], NM.RESULT_FAILED, "", why,
                                   j.get("var", 1), start_mark, folder, suffix])
                     lf.flush()
                     failed += 1
@@ -657,17 +679,17 @@ def main():
                 start_png = f"{j['name']}_start.png"
                 err = extract_last_frame(prev[1], os.path.join(input_sub, start_png))
                 if err:
-                    why = f"前の動画の最後の場面を取り出せませんでした: {err}"
+                    why = _("前の動画の最後の場面を取り出せませんでした: {err}", err=err)
                     print(f"{label}  {why}")
                     log.writerow([datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), j["img"],
-                                  j["idx"], j["prompt"], j["seed"], j["src"], "失敗", "", why,
+                                  j["idx"], j["prompt"], j["seed"], j["src"], NM.RESULT_FAILED, "", why,
                                   j.get("var", 1), start_mark, folder, suffix])
                     lf.flush()
                     failed += 1
                     last_video.pop(chain_key, None)
                     continue
                 image_rel = f"batch/{fname}/{start_png}"
-                label += f" ← {os.path.basename(prev[1])} の最後の場面から"
+                label += " " + _("← {name} の最後の場面から", name=os.path.basename(prev[1]))
             else:
                 if j["img"] not in copied:
                     shutil.copy2(os.path.join(folder, j["img"]),
@@ -679,6 +701,7 @@ def main():
                                 args.silent)
 
             body = j["prompt"].replace("\n", " ")
+            print(f"[ACTIVE] {j['img']}")
             print(f"{label}  seed={j['seed']}  {body[:50]}{'…' if len(body) > 50 else ''}")
             try:
                 res = api("/prompt", {"prompt": wf, "client_id": "h3_batch_i2v"})
@@ -686,9 +709,9 @@ def main():
                 print(f"[JOB] {res['prompt_id']}", flush=True)
             except urllib.error.HTTPError as e:
                 b = e.read().decode("utf-8", "replace")[:500]
-                print("  投入エラー:", b)
+                print("  " + _("投入エラー: {err}", err=b))
                 log.writerow([datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), j["img"],
-                              j["idx"], j["prompt"], j["seed"], j["src"], "投入失敗", "", b,
+                              j["idx"], j["prompt"], j["seed"], j["src"], NM.RESULT_SUBMIT_FAILED, "", b,
                               j.get("var", 1), start_mark, folder, suffix])
                 last_video.pop(chain_key, None)
                 lf.flush()
@@ -699,10 +722,10 @@ def main():
                 ok, sec, info = wait_for(res["prompt_id"], label)
             except (KeyboardInterrupt, StopRequested):
                 print()
-                print("中断します…")
+                print(_("中断します…"))
                 cancel_job(res["prompt_id"])
                 log.writerow([datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), j["img"],
-                              j["idx"], j["prompt"], j["seed"], j["src"], "中断", "", "",
+                              j["idx"], j["prompt"], j["seed"], j["src"], NM.RESULT_INTERRUPTED, "", "",
                               j.get("var", 1), start_mark, folder, suffix])
                 lf.flush()
                 interrupted = True
@@ -717,12 +740,12 @@ def main():
                             shutil.move(src, dst)
                             moved.append(dst)
                         except Exception as e:
-                            print(f"  移動できませんでした: {e}")
+                            print("  " + _("移動できませんでした: {err}", err=e))
                             moved.append(src)
                 if moved:
                     info = ";".join(moved)
 
-            state = {True: "成功", False: "失敗", "skipped": "中断して次へ"}[ok]
+            state = {True: NM.RESULT_OK, False: NM.RESULT_FAILED, "skipped": NM.RESULT_SKIPPED}[ok]
             log.writerow([datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), j["img"], j["idx"],
                           j["prompt"], j["seed"], j["src"], state, f"{sec:.0f}", info,
                           j.get("var", 1), start_mark, folder, suffix])
@@ -742,7 +765,8 @@ def main():
                 last_video.pop(chain_key, None)
             if ok == "skipped":
                 jumped += 1
-                print(f"  この1本は飛ばしました（{sec / 60:.1f}分）")
+                print("  " + _("この1本は飛ばしました（{min:.1f}分）", min=sec / 60))
+                print("[SKIPPED]")
             elif ok:
                 done += 1
                 durations.append(sec)
@@ -750,11 +774,13 @@ def main():
                 eta = ""
                 if remain:
                     m = sum(durations) / len(durations) * remain / 60
-                    eta = f"  残り{remain}本 約{m:.0f}分"
-                print(f"  完了 {sec / 60:.1f}分{eta}")
+                    eta = "  " + _("残り{n}本 約{min:.0f}分", n=remain, min=m)
+                print("  " + _("完了 {min:.1f}分", min=sec / 60) + eta)
+                print(f"[DONE] {sec / 60:.1f}")
             else:
                 failed += 1
-                print(f"  失敗: {info}")
+                print("  " + _("失敗: {info}", info=info))
+                print("[FAILED]")
 
         if made_in_img and not interrupted:   # 最後の組の分
             merge_now(cur_img, cur_of, cur_var, cur_vars)
@@ -770,14 +796,16 @@ def main():
     print("-" * 60)
     if interrupted:
         rest = len(todo) - done - failed - jumped
-        print(f"中断しました。完了 {done} 本 / 残り {rest} 本")
-        print("もう一度「動画を作る」を押せば、続きから作ります。")
+        print(_("中断しました。完了 {done} 本 / 残り {rest} 本", done=done, rest=rest))
+        print(_("もう一度「動画を作る」を押せば、続きから作ります。"))
     else:
-        line = f"完了 {done} 本 / スキップ {skipped} 本"
         if jumped:
-            line += f" / 飛ばした {jumped} 本"
-        print(line + f" / 失敗 {failed} 本")
-    print(f"出力先: {out_dir}")
+            print(_("完了 {done} 本 / スキップ {skipped} 本 / 飛ばした {jumped} 本 / 失敗 {failed} 本",
+                    done=done, skipped=skipped, jumped=jumped, failed=failed))
+        else:
+            print(_("完了 {done} 本 / スキップ {skipped} 本 / 失敗 {failed} 本",
+                    done=done, skipped=skipped, failed=failed))
+    print(_("出力先: {out}", out=out_dir))
 
 
     if interrupted:

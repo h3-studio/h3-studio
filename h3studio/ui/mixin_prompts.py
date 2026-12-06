@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import messagebox, scrolledtext, ttk
 
 from h3studio import runtime as R
+from h3studio.scripts.h3s_i18n import _
 from h3studio.translate import cached_english
 from h3studio.ui.constants import *  # noqa: F401,F403
 from h3studio.ui.prompt_boxes import PromptBoxes
@@ -27,10 +28,10 @@ class PromptMixin:
         if self.pbox.is_empty():
             if os.path.isfile(p):
                 self.pbox.load_text(open(p, encoding="utf-8-sig").read())
-                self.write(f"prompts.txt を読み込みました（{p}）")
+                self.write(_("prompts.txt を読み込みました（{path}）", path=p))
         elif os.path.isfile(p):
-            self.write("今入っているプロンプトをそのまま使います（このフォルダの prompts.txt は読み込みません。"
-                       "読み込みたいときは「プロンプトをクリア」してからフォルダを選び直してください）")
+            self.write(_("今入っているプロンプトをそのまま使います（このフォルダの prompts.txt は読み込みません。"
+                         "読み込みたいときは「プロンプトをクリア」してからフォルダを選び直してください）"))
 
     def item_stats(self, pstats, text):
         """保管庫の項目の○×。翻訳して作った分（覚えてある英語の側）も合算する。無ければ None。"""
@@ -86,7 +87,7 @@ class PromptMixin:
                       ensure_ascii=False, indent=1)
             return True
         except Exception as e:
-            messagebox.showerror("エラー", f"保存できませんでした:\n{e}")
+            messagebox.showerror(_("エラー"), _("保存できませんでした:\n{e}", e=e))
             return False
 
     def add_to_library(self, texts):
@@ -118,30 +119,30 @@ class PromptMixin:
             return
         self.pbox.take_snapshot()
         self.pbox.set_list([])
-        self.write("プロンプトを空にしました（「元に戻す」で戻せます）")
+        self.write(_("プロンプトを空にしました（「元に戻す」で戻せます）"))
 
     def undo_prompts(self):
         if self.pbox.restore():
-            self.write("プロンプトを元に戻しました")
+            self.write(_("プロンプトを元に戻しました"))
 
     def save_prompts_now(self):
         texts = self.current_prompts()
         if not texts:
-            messagebox.showwarning("確認", "プロンプトを1行以上入力してください。")
+            messagebox.showwarning(_("確認"), _("プロンプトを1行以上入力してください。"))
             return
         added = self.add_to_library(texts)
-        self.write(f"プロンプト {len(texts)} 件を保存しました（うち新規 {added} 件）")
+        self.write(_("プロンプト {n} 件を保存しました（うち新規 {added} 件）", n=len(texts), added=added))
 
     def open_library(self):
         """保存したプロンプトを探して、選んで、入力欄に足す。"""
         items = self.load_library()
         if not items:
-            messagebox.showinfo("保存したプロンプト",
-                                "まだ保存したプロンプトがありません。\n\n"
-                                "「保存する」を押すか、動画を作ると1行ずつ自動で貯まります。")
+            messagebox.showinfo(_("保存したプロンプト"),
+                                _("まだ保存したプロンプトがありません。\n\n"
+                                  "「保存する」を押すか、動画を作ると1行ずつ自動で貯まります。"))
             return
 
-        win = self.make_window("library", "プロンプトを追加", (900, 620))
+        win = self.make_window("library", _("プロンプトを追加"), (900, 620))
         if win is not None:
             win.minsize(*(760, 480))
         if win is None:
@@ -153,47 +154,48 @@ class PromptMixin:
         # 検索と並べ替え
         bar = ttk.Frame(left)
         bar.pack(fill="x")
-        ttk.Label(bar, text="検索").pack(side="left")
+        ttk.Label(bar, text=_("検索")).pack(side="left")
         q = tk.StringVar()
         ent = ttk.Entry(bar, textvariable=q)
         ent.pack(side="left", fill="x", expand=True, padx=(4, 8))
-        ttk.Button(bar, text="消す", width=5,
+        ttk.Button(bar, text=_("消す"),
                    command=lambda: q.set("")).pack(side="left", padx=(0, 12))
-        ttk.Label(bar, text="並べ替え").pack(side="left")
-        order = tk.StringVar(value=SORT_CHOICES[0])
-        ttk.Combobox(bar, textvariable=order, values=SORT_CHOICES, width=12,
+        ttk.Label(bar, text=_("並べ替え")).pack(side="left")
+        order = tk.StringVar(value=sort_labels()[0])
+
+        ttk.Combobox(bar, textvariable=order, values=sort_labels(), width=combo_width(sort_labels()),
                      state="readonly").pack(side="left", padx=4)
 
         info = ttk.Label(left, text="", foreground="gray")
         info.pack(anchor="w", pady=(4, 0))
         lb = tk.Listbox(left, height=15, activestyle="dotbox", selectmode="extended")
         lb.pack(fill="both", expand=True, pady=4)
-        ttk.Label(left, text="選んだプロンプトの全文").pack(anchor="w")
+        ttk.Label(left, text=_("選んだプロンプトの全文")).pack(anchor="w")
         prev = scrolledtext.ScrolledText(left, height=5, wrap="word", state="disabled")
         prev.pack(fill="both", expand=True, pady=4)
 
         view = []          # 今画面に出ている項目（items の中身への参照）
         pstats = self.prompt_stats()   # プロンプトごとの ○× の数
 
-        def refresh(*_):
+        def refresh(*_args):
             view.clear()
             words = [w for w in q.get().lower().split() if w]
             for it in items:
                 t = it["text"].lower()
                 if all(w in t for w in words):
                     view.append(it)
-            o = order.get()
-            if o == "古い順":
+            o = sort_key_of(order.get())
+            if o == "old":
                 view.sort(key=lambda x: x.get("saved", ""))
-            elif o == "よく使う順":
+            elif o == "used":
                 view.sort(key=lambda x: (-x.get("count", 1), x.get("saved", "")))
-            elif o == "○率順":
+            elif o == "rate":
                 def score(x):
                     g, b = self.item_stats(pstats, x["text"]) or (0, 0)
                     n = g + b
                     return (-(g / n) if n else 1, -n)
                 view.sort(key=score)
-            elif o == "文字順":
+            elif o == "text":
                 view.sort(key=lambda x: x["text"])
             else:                                   # 新しい順（保存した順のまま）
                 view.sort(key=lambda x: x.get("saved", ""), reverse=True)
@@ -202,18 +204,18 @@ class PromptMixin:
             for it in view:
                 t = it["text"].replace("\n", " ")
                 head = t if len(t) <= width else t[:width - 2] + "…"
-                used = f"{it.get('count', 1)}回" if it.get("count", 1) > 1 else "　　"
+                used = _("{n}回", n=it.get("count", 1)) if it.get("count", 1) > 1 else ""
                 gb = self.item_stats(pstats, it["text"])
-                score = f"○{gb[0]}×{gb[1]}" if gb else "　　　"
-                lb.insert("end", f"{it.get('saved', ''):16} {used} {score:6} {head}")
-            info.configure(text=f"{len(view)} 件を表示（全 {len(items)} 件）"
-                                "　Ctrlキーを押しながらで複数選べます")
+                score = f"○{gb[0]}×{gb[1]}" if gb else ""
+                lb.insert("end", f"{it.get('saved', ''):16} {used:6} {score:6} {head}")
+            info.configure(text=_("{n} 件を表示（全 {total} 件）　Ctrlキーを押しながらで複数選べます",
+                                  n=len(view), total=len(items)))
             show()
 
         q.trace_add("write", refresh)
         order.trace_add("write", refresh)
 
-        def show(_=None):
+        def show(_e=None):
             sel = lb.curselection()
             prev.configure(state="normal")
             prev.delete("1.0", "end")
@@ -226,7 +228,7 @@ class PromptMixin:
         def picked():
             sel = lb.curselection()
             if not sel:
-                messagebox.showwarning("確認", "一覧から選んでください。", parent=win)
+                messagebox.showwarning(_("確認"), _("一覧から選んでください。"), parent=win)
                 return []
             return [view[i]["text"] for i in sel]
 
@@ -235,7 +237,7 @@ class PromptMixin:
             if not texts:
                 return
             self.pbox.append(texts)
-            self.write(f"プロンプトを {len(texts)} 件、枠に追加しました")
+            self.write(_("プロンプトを {n} 件、枠に追加しました", n=len(texts)))
             if close:
                 win.destroy()
 
@@ -246,7 +248,7 @@ class PromptMixin:
             if not self.pbox.is_empty():
                 self.pbox.take_snapshot()
             self.pbox.set_list(texts)
-            self.write(f"プロンプトを {len(texts)} 件に置き換えました（「元に戻す」で戻せます）")
+            self.write(_("プロンプトを {n} 件に置き換えました（「元に戻す」で戻せます）", n=len(texts)))
             win.destroy()
 
         def select_text(text):
@@ -260,19 +262,19 @@ class PromptMixin:
                     return
 
         def add_new():
-            text = self.ask_text(win, "新しいプロンプト", "")
+            text = self.ask_text(win, _("新しいプロンプト"), "")
             if not text:
                 return
             if any(x["text"] == text for x in items):
-                messagebox.showinfo("すでにあります",
-                                    "同じプロンプトが保管庫にあります。", parent=win)
+                messagebox.showinfo(_("すでにあります"),
+                                    _("同じプロンプトが保管庫にあります。"), parent=win)
             else:
                 items.insert(0, {"text": text,
                                  "saved": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
                                  "count": 1})
                 self.save_library(items)
-                info.configure(text="新しいプロンプトを保存しました")
-                self.write("保管庫に新しいプロンプトを追加しました")
+                info.configure(text=_("新しいプロンプトを保存しました"))
+                self.write(_("保管庫に新しいプロンプトを追加しました"))
             q.set("")                    # 検索で隠れないように条件を外す
             refresh()
             select_text(text)
@@ -280,15 +282,15 @@ class PromptMixin:
         def edit_selected():
             sel = lb.curselection()
             if len(sel) != 1:
-                messagebox.showwarning("確認", "編集したいものを1件だけ選んでください。",
+                messagebox.showwarning(_("確認"), _("編集したいものを1件だけ選んでください。"),
                                        parent=win)
                 return
             target = view[sel[0]]
-            new_text = self.ask_text(win, "プロンプトの編集", target["text"])
+            new_text = self.ask_text(win, _("プロンプトの編集"), target["text"])
             if new_text is None or new_text == target["text"]:
                 return
             if not new_text:
-                messagebox.showwarning("確認", "空にはできません。", parent=win)
+                messagebox.showwarning(_("確認"), _("空にはできません。"), parent=win)
                 return
             same = next((x for x in items if x["text"] == new_text and x is not target), None)
             if same:                                # 書き換えた結果、別の項目と同じになった
@@ -298,14 +300,15 @@ class PromptMixin:
                 target["text"] = new_text
             self.save_library(items)
             refresh()
-            info.configure(text="書き換えて保存しました")
-            self.write("保管庫のプロンプトを書き換えました")
+            info.configure(text=_("書き換えて保存しました"))
+            self.write(_("保管庫のプロンプトを書き換えました"))
 
         def delete_selected():
             sel = lb.curselection()
             if not sel:
                 return
-            if not messagebox.askyesno("確認", f"選んだ {len(sel)} 件を保管庫から削除しますか？",
+            if not messagebox.askyesno(_("確認"),
+                                       _("選んだ {n} 件を保管庫から削除しますか？", n=len(sel)),
                                        parent=win):
                 return
             for it in [view[i] for i in sel]:
@@ -317,15 +320,15 @@ class PromptMixin:
 
         btns = ttk.Frame(win)
         btns.pack(side="right", fill="y", padx=8, pady=8)
-        ttk.Button(btns, text="下に追加する", command=append_selected).pack(fill="x", pady=3)
-        ttk.Button(btns, text="追加して続ける", command=lambda: append_selected(False)).pack(
+        ttk.Button(btns, text=_("下に追加する"), command=append_selected).pack(fill="x", pady=3)
+        ttk.Button(btns, text=_("追加して続ける"), command=lambda: append_selected(False)).pack(
             fill="x", pady=3)
-        ttk.Button(btns, text="これに置き換える", command=replace_selected).pack(fill="x",
+        ttk.Button(btns, text=_("これに置き換える"), command=replace_selected).pack(fill="x",
                                                                                   pady=3)
-        ttk.Button(btns, text="新しく作る…", command=add_new).pack(fill="x", pady=(18, 3))
-        ttk.Button(btns, text="編集…", command=edit_selected).pack(fill="x", pady=3)
-        ttk.Button(btns, text="削除", command=delete_selected).pack(fill="x", pady=3)
-        ttk.Button(btns, text="閉じる", command=win.destroy).pack(fill="x", pady=(18, 3))
+        ttk.Button(btns, text=_("新しく作る…"), command=add_new).pack(fill="x", pady=(18, 3))
+        ttk.Button(btns, text=_("編集…"), command=edit_selected).pack(fill="x", pady=3)
+        ttk.Button(btns, text=_("削除"), command=delete_selected).pack(fill="x", pady=3)
+        ttk.Button(btns, text=_("閉じる"), command=win.destroy).pack(fill="x", pady=(18, 3))
 
         refresh()
         if view:
@@ -354,7 +357,7 @@ class PromptMixin:
         win.minsize(480, 260)
         result = {"value": None}
 
-        def ok(_=None):
+        def ok(_e=None):
             result["value"] = box.get("1.0", "end").strip()
             win.destroy()
 
@@ -362,9 +365,9 @@ class PromptMixin:
         # 窓の外にはみ出し「保存できない」状態になる
         row = ttk.Frame(win)
         row.pack(side="bottom", fill="x", padx=8, pady=8)
-        ttk.Button(row, text="やめる（Esc）", command=win.destroy).pack(side="right")
-        ttk.Button(row, text="保存する", command=ok).pack(side="right", padx=6)
-        ttk.Label(row, text="Ctrl+Enter でも保存できます",
+        ttk.Button(row, text=_("やめる（Esc）"), command=win.destroy).pack(side="right")
+        ttk.Button(row, text=_("保存する"), command=ok).pack(side="right", padx=6)
+        ttk.Label(row, text=_("Ctrl+Enter でも保存できます"),
                   foreground="gray").pack(side="left")
 
         box = scrolledtext.ScrolledText(win, wrap="word", height=8)

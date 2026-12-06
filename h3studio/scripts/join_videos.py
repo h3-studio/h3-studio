@@ -1,15 +1,15 @@
 """フォルダ内の mp4 をファイル名順に 1 本へ繋げる。
 
 使い方: H3 動画スタジオの「動画を繋げる」ボタンから呼ばれる
-出力:   そのフォルダ内に「_連結_<フォルダ名>.mp4」
+出力:   そのフォルダ内に「_joined_<フォルダ名>.mp4」
 
 - 全動画の形式 (解像度・fps・コーデック・音声) が揃っていれば再エンコードなしで結合 (劣化なし・数秒)
 - 揃っていなければ 1 本目のサイズに合わせて変換してから結合 (余白は黒帯、音声の無い動画は無音を補う)
-- 「_連結_」で始まるファイルと「_silent.mp4」で終わるファイルは対象外
+- 「_joined_」（昔の「_連結_」も）で始まるファイルと「_silent.mp4」で終わるファイルは対象外
 
 --chains <保存先の親フォルダ>:
   H3 動画スタジオの「つなげて作る」で出来た動画を、画像ごと（1枚あたり複数本なら案ごと）に
-  プロンプト1→2→3…の順で1本にまとめ、<保存先の親フォルダ> の中の「まとめ」フォルダに書き出す。
+  プロンプト1→2→3…の順で1本にまとめ、<保存先の親フォルダ> の中の「merged」フォルダ（昔の「まとめ」があればそちら）に書き出す。
   どの動画がどの画像の何番目かは batch_log.csv（親フォルダと日付フォルダ）から読む。
 """
 import csv
@@ -22,6 +22,15 @@ import subprocess
 import sys
 import tempfile
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import h3s_names as NM  # noqa: E402
+import h3s_i18n  # noqa: E402
+from h3s_i18n import _  # noqa: E402
+
+h3s_i18n.init_from_env()
+
 FFBIN = os.environ.get("H3S_FFBIN", "")
 
 
@@ -32,10 +41,6 @@ def _tool(name):
 
 FFMPEG = _tool("ffmpeg")
 FFPROBE = _tool("ffprobe")
-PREFIX = "_連結_"
-CHAIN_PREFIX = "_つなぎ_"
-CHAIN_DIR = "まとめ"
-CHAIN_MARK = "前の動画から"
 COMFY_OUTPUT = os.path.join(os.environ.get("H3S_COMFY_DIR") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "ComfyUI"), "output")
 
@@ -66,7 +71,7 @@ def run(cmd):
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         print(r.stderr[-1500:])
-        raise SystemExit("ffmpeg でエラーが発生しました。")
+        raise SystemExit(_("ffmpeg でエラーが発生しました。"))
 
 
 def concat_copy(files, out, silent):
@@ -113,42 +118,49 @@ def main():
         return chains_main(args.chains, args.silent, args.dest)
 
     if not args.folder:
-        print("繋げたい動画の入ったフォルダを指定してください。")
+        print(_("繋げたい動画の入ったフォルダを指定してください。"))
         return 1
     folder = os.path.abspath(args.folder.strip('"'))
     if not os.path.isdir(folder):
-        print("フォルダが見つかりません:", folder)
+        print(_("フォルダが見つかりません: {folder}", folder=folder))
         return 1
 
     names = sorted([f for f in os.listdir(folder)
-                    if f.lower().endswith(".mp4") and not f.startswith((PREFIX, CHAIN_PREFIX))
+                    if f.lower().endswith(".mp4") and not f.startswith(NM.JOINED_PREFIXES + NM.CHAIN_PREFIXES)
                     and not f.lower().endswith("_silent.mp4")], key=natural_key)
     if len(names) < 2:
-        print(f"繋げる動画が {len(names)} 本しかありません:", folder)
+        print(_("繋げる動画が {n} 本しかありません: {folder}", n=len(names), folder=folder))
         return 1
 
     files = [os.path.join(folder, n) for n in names]
     infos = [probe(f) for f in files]
     bad = [n for n, i in zip(names, infos) if i is None]
     if bad:
-        print("読み込めない動画があります:", ", ".join(bad))
+        print(_("読み込めない動画があります: {names}", names=", ".join(bad)))
         return 1
 
-    print(f"フォルダ: {folder}")
-    print(f"{len(names)} 本を次の順で繋げます:")
+    print(_("フォルダ: {folder}", folder=folder))
+    print(_("{n} 本を次の順で繋げます:", n=len(names)))
     total = 0.0
     for n, i in zip(names, infos):
         total += i["dur"]
-        print(f"  {n}  {i['w']}x{i['h']}  {i['dur']:.1f}秒  音声{'あり' if i['acodec'] else 'なし'}")
+        if i["acodec"]:
+            print("  " + _("{name}  {w}x{h}  {sec:.1f}秒  音声あり", name=n, w=i["w"], h=i["h"], sec=i["dur"]))
+        else:
+            print("  " + _("{name}  {w}x{h}  {sec:.1f}秒  音声なし", name=n, w=i["w"], h=i["h"], sec=i["dur"]))
 
     base = os.path.basename(folder.rstrip("\\/"))
-    out = os.path.join(folder, f"{PREFIX}{base}.mp4")
+    out = os.path.join(folder, f"{NM.JOINED_PREFIX}{base}.mp4")
     join_files(files, infos, out, args.silent)
     res = probe(out)
     print("-" * 60)
-    print(f"完成: {out}")
-    print(f"長さ {res['dur']:.1f}秒（元の合計 {total:.1f}秒） / {res['w']}x{res['h']} / "
-          f"音声{'あり' if res['acodec'] else 'なし'}")
+    print(_("完成: {out}", out=out))
+    if res["acodec"]:
+        print(_("長さ {sec:.1f}秒（元の合計 {total:.1f}秒） / {w}x{h} / 音声あり",
+                sec=res["dur"], total=total, w=res["w"], h=res["h"]))
+    else:
+        print(_("長さ {sec:.1f}秒（元の合計 {total:.1f}秒） / {w}x{h} / 音声なし",
+                sec=res["dur"], total=total, w=res["w"], h=res["h"]))
     return 0
 
 
@@ -157,18 +169,18 @@ def join_files(files, infos, out, silent):
     keys = {(i["w"], i["h"], i["fps"], i["vcodec"], i["pix"], i["acodec"], i["rate"], i["ch"])
             for i in infos}
     if len(keys) == 1 and (silent or infos[0]["acodec"]):
-        print("形式がすべて同じなので、再エンコードせずに結合します（画質の劣化なし）。")
+        print(_("形式がすべて同じなので、再エンコードせずに結合します（画質の劣化なし）。"))
         concat_copy(files, out, silent)
     else:
         w, h = infos[0]["w"], infos[0]["h"]
         num, den = (infos[0]["fps"] or "24/1").split("/")
         fps = round(int(num) / int(den or 1), 3)
-        print(f"形式が揃っていないので、1本目に合わせて {w}x{h} / {fps}fps に変換してから結合します。")
+        print(_("形式が揃っていないので、1本目に合わせて {w}x{h} / {fps}fps に変換してから結合します。", w=w, h=h, fps=fps))
         tmp = tempfile.mkdtemp(prefix="join_")
         try:
             parts = []
             for k, (f, i) in enumerate(zip(files, infos), 1):
-                print(f"  変換中 {k}/{len(files)}: {os.path.basename(f)}")
+                print("  " + _("変換中 {k}/{n}: {name}", k=k, n=len(files), name=os.path.basename(f)))
                 dst = os.path.join(tmp, f"{k:04d}.mp4")
                 normalize(f, dst, w, h, fps, silent, bool(i["acodec"]), i["vdur"])
                 parts.append(dst)
@@ -190,7 +202,7 @@ def find_chains(base):
             dirs.append(p)
     rows = []
     for d in dirs:
-        p = os.path.join(d, "batch_log.csv")
+        p = os.path.join(d, NM.LOG_NAME)
         if not os.path.isfile(p):
             continue
         try:
@@ -198,7 +210,7 @@ def find_chains(base):
         except Exception:
             continue
         for order, r in enumerate(got[1:]):
-            if len(r) < 9 or r[6] != "成功" or not r[2].strip().isdigit():
+            if len(r) < 9 or not NM.is_ok(r[6]) or not r[2].strip().isdigit():
                 continue
             path = None
             for o in [x for x in r[8].split(";") if x.lower().endswith(".mp4")]:
@@ -227,11 +239,11 @@ def find_chains(base):
         i = 1
         while i in by_idx:
             mark, path = by_idx[i]
-            if i > 1 and mark != CHAIN_MARK:      # つなげずに作った動画とは混ぜない
+            if i > 1 and not NM.is_chain(mark):      # つなげずに作った動画とは混ぜない
                 break
             seq.append(path)
             i += 1
-        if len(seq) >= 2 and any(by_idx[k][0] == CHAIN_MARK for k in range(2, len(seq) + 1)):
+        if len(seq) >= 2 and any(NM.is_chain(by_idx[k][0]) for k in range(2, len(seq) + 1)):
             out.append((img, var, seq))
     out.sort(key=lambda x: (natural_key(x[0]), x[1]))
     return out
@@ -243,71 +255,74 @@ def merge_image(base, img, need, silent=False, var=None, many=None, dest=None):
     need = プロンプトの数。プロンプト1から need 本そろった組だけまとめる。
     返り値: [(案, 出来た動画 or None, 説明)]
     """
-    dest = dest or os.path.join(base, CHAIN_DIR)
+    dest = dest or NM.existing_or_new(base, NM.MERGED_DIR, NM.LEGACY_MERGED_DIR)
     chains = [c for c in find_chains(base) if c[0].lower() == img.lower()
               and (var is None or c[1] == var)]
     results = []
     if not chains:
         return results
-    many_vars = many if many is not None else (len(chains) > 1 or any(v > 1 for _, v, _ in chains))
+    many_vars = many if many is not None else (len(chains) > 1 or any(v > 1 for _name, v, _seq in chains))
     stem = os.path.splitext(img)[0]
-    for _, var, seq in chains:
+    for _name, var, seq in chains:
         if len(seq) < need:
-            results.append((var, None, f"{len(seq)}本しかつながっていないので、まとめませんでした"))
+            results.append((var, None, _("{n}本しかつながっていないので、まとめませんでした", n=len(seq))))
             continue
         os.makedirs(dest, exist_ok=True)
-        name = f"{CHAIN_PREFIX}{stem}" + (f"_v{var}" if many_vars else "") + ".mp4"
+        name = f"{NM.CHAIN_PREFIX}{stem}" + (f"_v{var}" if many_vars else "") + ".mp4"
         out = os.path.join(dest, name)
         infos = [probe(f) for f in seq[:need]]
         if any(i is None for i in infos):
-            results.append((var, None, "読み込めない動画があるので、まとめませんでした"))
+            results.append((var, None, _("読み込めない動画があるので、まとめませんでした")))
             continue
         try:
             join_files(seq[:need], infos, out, silent)
         except SystemExit as e:
-            results.append((var, None, f"まとめられませんでした: {e}"))
+            results.append((var, None, _("まとめられませんでした: {err}", err=e)))
             continue
         res = probe(out)
-        results.append((var, out, f"{len(seq[:need])}本 → {res['dur']:.1f}秒" if res else ""))
+        results.append((var, out, _("{n}本 → {sec:.1f}秒", n=len(seq[:need]), sec=res["dur"]) if res else ""))
     return results
 
 
 def chains_main(base, silent, dest=None):
     base = os.path.abspath(base.strip('"'))
     if not os.path.isdir(base):
-        print("保存先が見つかりません:", base)
+        print(_("保存先が見つかりません: {base}", base=base))
         return 1
     chains = find_chains(base)
     if not chains:
-        print("つなげて作った動画が見つかりません（「つなげて作る」で2本以上つながった画像がありません）。")
-        print("保存先:", base)
+        print(_("つなげて作った動画が見つかりません（「つなげて作る」で2本以上つながった画像がありません）。"))
+        print(_("保存先: {base}", base=base))
         return 1
-    many_vars = any(v > 1 for _, v, _ in chains)
-    dest = os.path.abspath(dest.strip('"')) if dest else os.path.join(base, CHAIN_DIR)
+    many_vars = any(v > 1 for _name, v, _seq in chains)
+    dest = os.path.abspath(dest.strip('"')) if dest else NM.existing_or_new(base, NM.MERGED_DIR, NM.LEGACY_MERGED_DIR)
     os.makedirs(dest, exist_ok=True)
-    print(f"つないだ動画を画像ごとに1本にまとめます（{len(chains)} 組）→ {dest}")
+    print(_("つないだ動画を画像ごとに1本にまとめます（{n} 組）→ {dest}", n=len(chains), dest=dest))
     made = 0
     for img, var, seq in chains:
         stem = os.path.splitext(img)[0]
-        name = f"{CHAIN_PREFIX}{stem}" + (f"_v{var}" if many_vars else "") + ".mp4"
+        name = f"{NM.CHAIN_PREFIX}{stem}" + (f"_v{var}" if many_vars else "") + ".mp4"
         out = os.path.join(dest, name)
         infos = [probe(f) for f in seq]
         if any(i is None for i in infos):
-            print(f"  {img}: 読み込めない動画があるので飛ばしました")
+            print("  " + _("{img}: 読み込めない動画があるので飛ばしました", img=img))
             continue
-        print(f"- {img}" + (f"（案{var}）" if many_vars else "") + f": {len(seq)} 本")
+        if many_vars:
+            print("- " + _("{img}（案{var}）: {n} 本", img=img, var=var, n=len(seq)))
+        else:
+            print("- " + _("{img}: {n} 本", img=img, n=len(seq)))
         for f in seq:
             print(f"    {os.path.basename(f)}")
         try:
             join_files(seq, infos, out, silent)
         except SystemExit as e:
-            print(f"  失敗しました: {e}")
+            print("  " + _("失敗しました: {err}", err=e))
             continue
         res = probe(out)
-        print(f"  → {name}（{res['dur']:.1f}秒）")
+        print("  → " + _("{name}（{sec:.1f}秒）", name=name, sec=res["dur"]))
         made += 1
     print("-" * 60)
-    print(f"まとめた動画 {made} 本: {dest}")
+    print(_("まとめた動画 {n} 本: {dest}", n=made, dest=dest))
     print(f"[CHAIN_DIR] {dest}")
     return 0 if made else 1
 

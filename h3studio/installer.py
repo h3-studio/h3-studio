@@ -14,6 +14,8 @@ from h3studio import downloads as D
 from h3studio import hardware
 from h3studio.comfy_server import NO_WINDOW, ComfyServer, child_env, kill_tree
 from h3studio.paths import Home
+from h3studio.scripts import h3s_names as NM
+from h3studio.scripts.h3s_i18n import _
 
 TRIAL_PROMPT = "A calm lake at sunrise, gentle ripples on the water. Audio: soft wind."
 
@@ -103,7 +105,7 @@ def extract_comfy(home, archive, run=subprocess.run):
     files_ok = os.path.isfile(home.python) and os.path.isfile(os.path.join(home.comfy_dir, "main.py"))
     if r.returncode != 0 or not files_ok:
         tail = (r.stderr or r.stdout or "").strip()[-300:]
-        raise InstallError(f"ComfyUI の展開に失敗しました。ディスクの空きを確かめて、もう一度始めてください。\n{tail}")
+        raise InstallError(_("ComfyUI の展開に失敗しました。ディスクの空きを確かめて、もう一度始めてください。\n{tail}", tail=tail))
     with open(comfy_marker(home), "w", encoding="utf-8") as f:    # 最後まで終わった印
         f.write("ok")
 
@@ -133,15 +135,15 @@ def extract_ffmpeg(home, zip_path, check=None):
         for tmp, dst in tmps:
             os.replace(tmp, dst)                  # 書き終えてから本来の名前にする
         if not is_ffmpeg_ready(home) or not (check or check_ffmpeg)(home):
-            raise InstallError("FFmpeg を準備できませんでした。もう一度始めてください。")
+            raise InstallError(_("FFmpeg を準備できませんでした。もう一度始めてください。"))
     except (InstallError, zipfile.BadZipFile, OSError, EOFError, zlib.error) as e:
-        for tmp, _ in tmps:
+        for tmp, _dst in tmps:
             _remove(tmp)
         for path in (home.ffmpeg, home.ffprobe, zip_path):
             _remove(path)
         if isinstance(e, InstallError):
             raise
-        raise InstallError(f"FFmpeg のファイルが壊れていました。もう一度始めてください。\n{e}") from e
+        raise InstallError(_("FFmpeg のファイルが壊れていました。もう一度始めてください。\n{e}", e=e)) from e
 
 
 def _remove(path):
@@ -158,16 +160,30 @@ def scripts_source_dir():
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts")
 
 
+SCRIPT_FILES = ("batch_i2v.py", "join_videos.py", "h3s_i18n.py", "h3s_names.py")
+LOCALE_DIRNAME = "h3s_locales"
+
+
+def _copy_if_changed(src, dst):
+    new = open(src, "rb").read()
+    if not os.path.isfile(dst) or open(dst, "rb").read() != new:
+        with open(dst, "wb") as f:
+            f.write(new)
+
+
 def deploy_scripts(home):
-    """生成処理のスクリプトをホームに置く（アプリを更新したら中身も入れ替わる）。"""
+    """生成処理のスクリプトと、文言・名前の部品と辞書をホームに置く（アプリを更新したら入れ替わる）。"""
+    src_dir = scripts_source_dir()
     os.makedirs(home.scripts, exist_ok=True)
-    for name in ("batch_i2v.py", "join_videos.py"):
-        src = os.path.join(scripts_source_dir(), name)
-        dst = os.path.join(home.scripts, name)
-        new = open(src, "rb").read()
-        if not os.path.isfile(dst) or open(dst, "rb").read() != new:
-            with open(dst, "wb") as f:
-                f.write(new)
+    for name in SCRIPT_FILES:
+        src = os.path.join(src_dir, name)
+        _copy_if_changed(src, os.path.join(home.scripts, name))
+    loc_src = os.path.join(src_dir, LOCALE_DIRNAME)
+    loc_dst = os.path.join(home.scripts, LOCALE_DIRNAME)
+    os.makedirs(loc_dst, exist_ok=True)
+    for name in sorted(os.listdir(loc_src)):
+        if name.endswith(".py"):
+            _copy_if_changed(os.path.join(loc_src, name), os.path.join(loc_dst, name))
 
 
 def run_install(home, emit, stop, download=D.download, extract_comfy_fn=None,
@@ -180,7 +196,7 @@ def run_install(home, emit, stop, download=D.download, extract_comfy_fn=None,
     for key in keys:
         asset = D.by_key(key)
         target = asset_target(home, asset)
-        emit("step", asset.label)
+        emit("step", _(asset.label))
 
         def progress(n, total, base=base):
             emit("progress", base + n, grand, n, total)
@@ -188,21 +204,21 @@ def run_install(home, emit, stop, download=D.download, extract_comfy_fn=None,
         download(asset, target, progress=progress, stop=stop,
                  verify_progress=lambda n, t: emit("verify", n, t))
         if key == "comfyui":
-            emit("status", "ComfyUI を展開しています（数分かかります）")
+            emit("status", _("ComfyUI を展開しています（数分かかります）"))
             (extract_comfy_fn or extract_comfy)(home, target)
             os.remove(target)
         elif key == "ffmpeg":
-            emit("status", "FFmpeg を展開しています")
+            emit("status", _("FFmpeg を展開しています"))
             (extract_ffmpeg_fn or extract_ffmpeg)(home, target)
             os.remove(target)
         base += D.size_of(asset)
         emit("progress", base, grand, D.size_of(asset), D.size_of(asset))
-    emit("status", "必要なファイルがそろいました")
+    emit("status", _("必要なファイルがそろいました"))
 
 
 def make_trial_folder(home):
     from PIL import Image, ImageDraw
-    work = os.path.join(home.data, "試し")
+    work = os.path.join(home.data, NM.TRIAL_DIR)
     os.makedirs(work, exist_ok=True)
     img = Image.new("RGB", (832, 480), "#87b5d6")
     d = ImageDraw.Draw(img)
@@ -217,7 +233,7 @@ def make_trial_folder(home):
 def trial_run(home, server_url, emit, stop, popen=subprocess.Popen, poll=0.5, kill=kill_tree):
     """試しに1本作る。出力が出ない間も poll 秒ごとに「止める」を見て、押されたら子ごと止める。"""
     work = make_trial_folder(home)
-    out = os.path.join(work, "動画")
+    out = os.path.join(work, NM.VIDEOS_DIR)
     cmd = [home.python, "-u", "-s", home.batch_script, work, "--mp", "0.4", "--seconds", "5",
            "--steps", "12", "--redo", "--outdir", out]
     p = popen(cmd, cwd=home.root, env=child_env(home, server_url), stdout=subprocess.PIPE,
@@ -242,24 +258,30 @@ def trial_run(home, server_url, emit, stop, popen=subprocess.Popen, poll=0.5, ki
             continue
         if line is None:
             break
-        emit("line", line.rstrip("\r\n"))
+        mark, payload = NM.split_marker(line.rstrip("\r\n"))
+        if mark in NM.HIDDEN_MARKERS:
+            continue
+        if mark == "WORKING":                 # 数秒ごとの経過は記録に残さず、状態の欄に出す
+            emit("status", payload.strip())
+            continue
+        emit("line", payload)
     rc = p.wait()
     vids = sorted(glob.glob(os.path.join(out, "*.mp4")), key=os.path.getmtime)
     if rc != 0 or not vids:
-        raise InstallError("試しの1本が作れませんでした。logs フォルダの記録を見てください。")
+        raise InstallError(_("試しの1本が作れませんでした。logs フォルダの記録を見てください。"))
     return vids[-1]
 
 
 def trial_with_server(home, emit, stop, server_cls=ComfyServer):
     server = server_cls(home, log_path=os.path.join(home.logs, "comfyui.log"))
-    emit("step", "ComfyUI を起動しています")
+    emit("step", _("ComfyUI を起動しています"))
     server.start()
     try:
         if not server.wait_ready(stop=stop):
             if stop():                    # 起動を待つ間に「止める」が押された（エラーではない）
                 raise D.DownloadStopped()
-            raise InstallError("ComfyUI が起動しませんでした。logs フォルダの comfyui.log を見てください。")
-        emit("step", "試しに1本作っています（初回はモデルの読み込みで10分ほどかかります）")
+            raise InstallError(_("ComfyUI が起動しませんでした。logs フォルダの comfyui.log を見てください。"))
+        emit("step", _("試しに1本作っています（初回はモデルの読み込みで10分ほどかかります）"))
         return trial_run(home, server.url, emit, stop)
     finally:
         server.stop()

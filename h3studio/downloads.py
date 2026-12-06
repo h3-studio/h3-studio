@@ -8,6 +8,8 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
+from h3studio.scripts.h3s_i18n import N_, _
+
 USER_AGENT = "H3VideoStudio"
 # モデルは決まった版（コミット）に固定する。main を指すと、置き換えられたときに大きさ・sha が合わなくなる
 HF_COMMIT = "4b53a35191437de05370da548e59aeabe2a5a09a"
@@ -24,29 +26,29 @@ class Asset:
     sha256: str = ""
 
 
-SEVEN_ZIP = Asset("7zr", "展開用の道具（7-Zip）",
+SEVEN_ZIP = Asset("7zr", N_("展開用の道具（7-Zip）"),
                   "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe", "7zr.exe",
                   600064, "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc")
-COMFY = Asset("comfyui", "ComfyUI 本体",
+COMFY = Asset("comfyui", N_("ComfyUI 本体"),
               "https://github.com/comfyanonymous/ComfyUI/releases/download/v0.30.0/"
               "ComfyUI_windows_portable_nvidia.7z", "ComfyUI_windows_portable_nvidia.7z",
               2110797220, "f4353d069dd7342e3bef421f07f003cca53ca84168102705cfc83f66449f5ae5")
 # 版の決まったビルド（中身が入れ替わらない）。zip の中は ffmpeg-8.1.2-essentials_build/bin/ffmpeg.exe など
-FFMPEG = Asset("ffmpeg", "動画をまとめる道具（FFmpeg）",
+FFMPEG = Asset("ffmpeg", N_("動画をまとめる道具（FFmpeg）"),
                "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/"
                "ffmpeg-8.1.2-essentials_build.zip", "ffmpeg.zip",
                109728040, "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec")
 MODELS = [
-    Asset("diffusion", "H3 モデル本体", HF + "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+    Asset("diffusion", N_("H3 モデル本体"), HF + "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
           "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
           20970379616, "e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a"),
-    Asset("text_encoder", "H3 の文を読む部分", HF + "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    Asset("text_encoder", N_("H3 の文を読む部分"), HF + "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
           "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
           15687142551, "35a88d51044231fe332301d7a62aa81e3f2cba62febeb446e2c1e3e0ef76f2c6"),
-    Asset("video_vae", "H3 の映像の変換部分", HF + "vae/minimax_h3_video_vae_fp16.safetensors",
+    Asset("video_vae", N_("H3 の映像の変換部分"), HF + "vae/minimax_h3_video_vae_fp16.safetensors",
           "minimax_h3_video_vae_fp16.safetensors",
           5207808496, "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522"),
-    Asset("audio_vae", "H3 の音の変換部分", HF + "vae/minimax_h3_audio_vae_fp32.safetensors",
+    Asset("audio_vae", N_("H3 の音の変換部分"), HF + "vae/minimax_h3_audio_vae_fp32.safetensors",
           "minimax_h3_audio_vae_fp32.safetensors",
           605254808, "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48"),
 ]
@@ -92,7 +94,7 @@ def sha256_of(path, progress=None, stop=None, chunk=8 << 20):
     return h.hexdigest()
 
 
-DISK_FULL = "ディスクの空きが足りません。空きを増やしてから『続きから始める』を押してください。"
+DISK_FULL = N_("ディスクの空きが足りません。空きを増やしてから『続きから始める』を押してください。")
 _WIN_DISK_FULL = (39, 112)        # ERROR_HANDLE_DISK_FULL・ERROR_DISK_FULL
 
 
@@ -133,14 +135,15 @@ def download(asset, dest, progress=None, stop=None, opener=urllib.request.urlope
         except _Restart:
             os.remove(part)
             if attempt:
-                raise DownloadError(f"{asset.label} を続きから取れませんでした。"
-                                    "もう一度始めると最初から取ります。") from None
+                raise DownloadError(_("{label} を続きから取れませんでした。もう一度始めると最初から取ります。",
+                                      label=_(asset.label))) from None
     if asset.size and have != asset.size:
-        raise DownloadError(f"{asset.label} のダウンロードが途中で切れました"
-                            "（もう一度始めると続きから取ります）")
+        raise DownloadError(_("{label} のダウンロードが途中で切れました（もう一度始めると続きから取ります）",
+                            label=_(asset.label)))
     if asset.sha256 and sha256_of(part, verify_progress, stop) != asset.sha256:
         os.remove(part)
-        raise DownloadError(f"{asset.label} のファイルが壊れていました。もう一度始めると取り直します。")
+        raise DownloadError(_("{label} のファイルが壊れていました。もう一度始めると取り直します。",
+                            label=_(asset.label)))
     os.replace(part, dest)
     return dest
 
@@ -155,9 +158,10 @@ def _fetch(asset, part, have, progress, stop, opener, chunk):
     except urllib.error.HTTPError as e:
         if e.code == 416 and have:
             raise _Restart() from e
-        raise DownloadError(f"{asset.label} をダウンロードできませんでした（HTTP {e.code}）") from e
+        raise DownloadError(_("{label} をダウンロードできませんでした（HTTP {code}）",
+                            label=_(asset.label), code=e.code)) from e
     except (urllib.error.URLError, OSError) as e:
-        raise DownloadError(f"{asset.label} をダウンロードできませんでした（{e}）") from e
+        raise DownloadError(_("{label} をダウンロードできませんでした（{e}）", label=_(asset.label), e=e)) from e
     with resp:
         if have:
             if getattr(resp, "status", 200) != 206:
@@ -174,8 +178,8 @@ def _fetch(asset, part, have, progress, stop, opener, chunk):
                     try:
                         b = resp.read(chunk)
                     except (OSError, http.client.HTTPException) as e:
-                        raise DownloadError(f"{asset.label} のダウンロードが途中で切れました"
-                                            "（もう一度始めると続きから取ります）") from e
+                        raise DownloadError(_("{label} のダウンロードが途中で切れました（もう一度始めると続きから取ります）",
+                                          label=_(asset.label))) from e
                     if not b:
                         break
                     f.write(b)
@@ -184,10 +188,10 @@ def _fetch(asset, part, have, progress, stop, opener, chunk):
                         progress(have, total)
         except OSError as e:
             if _is_disk_full(e):
-                raise DownloadError(DISK_FULL) from e
+                raise DownloadError(_(DISK_FULL)) from e
             raise
         # 短い本文は読み切りで空が返るだけなので、Content-Length と比べて確かめる
         if length is not None and have != total:
-            raise DownloadError(f"{asset.label} のダウンロードが途中で切れました"
-                                "（もう一度始めると続きから取ります）")
+            raise DownloadError(_("{label} のダウンロードが途中で切れました（もう一度始めると続きから取ります）",
+                                  label=_(asset.label)))
     return have

@@ -44,6 +44,8 @@ if (-not $depsOk) {
 }
 & $pyExe @pyArgs -m pytest -q "$root\tests"
 if ($LASTEXITCODE -ne 0) { throw "テストが通らないので EXE を作りません" }
+# テストで出来た __pycache__（作業場所のパスを含む古い .pyc）を EXE に入れない
+Get-ChildItem "$root\h3studio\scripts" -Recurse -Directory -Filter __pycache__ -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 & $pyExe @pyArgs -m PyInstaller --noconfirm --onefile --windowed --name "H3動画スタジオ" `
   --distpath "$Out\dist" --workpath "$Out\work" --specpath "$Out" `
   --paths "$root" --add-data "$root\h3studio\scripts;h3studio\scripts" "$root\main.py"

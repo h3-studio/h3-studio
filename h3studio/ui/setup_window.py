@@ -9,7 +9,11 @@ from tkinter import filedialog, messagebox, scrolledtext, ttk
 from h3studio import APP_NAME, installer
 from h3studio.downloads import DownloadError, DownloadStopped
 from h3studio.installer import InstallError
-from h3studio.paths import Home, remember_home, suggest_home
+from h3studio.paths import Home, lang_path, remember_home, suggest_home
+from h3studio.scripts import h3s_i18n as I
+from h3studio.scripts import h3s_names as NM
+from h3studio.scripts.h3s_i18n import N_, _
+from h3studio.ui.fonts import apply_fonts, ui_font
 from h3studio.util import fmt_mmss
 
 
@@ -27,6 +31,7 @@ class SetupWindow:
         self.q = queue.Queue()
         self.dir_var = tk.StringVar(value=home_dir or suggest_home())
         self.state_text = tk.StringVar(value="")
+        self.state_msg = None       # 状態の欄の文言（言語を変えて作り直すときに訳し直す）
         self.step_text = tk.StringVar(value="")
         self.detail_text = tk.StringVar(value="")
         self.t0 = None
@@ -34,37 +39,51 @@ class SetupWindow:
         self.thread = None
         self.closing = False
         self.close_deadline = 0.0
-        root.title(f"{APP_NAME} — はじめの準備")
+        self.log_lines = []
         root.geometry("760x620+40+20")
         self.build()
         self.root.after(100, self.poll)
 
     # ---------- 画面 ----------
     def build(self):
+        self.root.title(_("{app} — はじめの準備", app=_(APP_NAME)))
         pad = {"padx": 12, "pady": 6}
-        ttk.Label(self.root, text=f"{APP_NAME} を使う準備をします", font=("", 13, "bold")).pack(
+        top = ttk.Frame(self.root)
+        top.pack(fill="x", padx=12, pady=(8, 0))
+        ttk.Label(top, text=_("言語 / Language")).pack(side="left")
+        names = [name for code, name in I.LANGUAGES]
+        self.lang_cb = ttk.Combobox(top, values=names, state="readonly", width=12)
+        self.lang_cb.set(dict(I.LANGUAGES)[I.current_language()])
+        self.lang_cb.pack(side="left", padx=6)
+        self.lang_cb.bind("<<ComboboxSelected>>", lambda e: self.change_language(
+            I.LANGUAGES[self.lang_cb.current()][0]))
+        self.lang_cb.bind("<MouseWheel>", lambda e: "break")     # ホイールで言語が変わらないように
+        if self.running:
+            self.lang_cb.configure(state="disabled")
+        ttk.Label(self.root, text=_("{app} を使う準備をします", app=_(APP_NAME)),
+                  font=ui_font(13, bold=True)).pack(
             anchor="w", **pad)
         ttk.Label(self.root, justify="left", text=(
-            "動画を作るための ComfyUI と MiniMax H3 のモデル（合わせて約45GB）を、"
-            "下のフォルダにダウンロードして置きます。\n"
-            "回線によっては数時間かかります。途中で止めても、次は続きから取ります。")).pack(
+            _("動画を作るための ComfyUI と MiniMax H3 のモデル（合わせて約45GB）を、"
+              "下のフォルダにダウンロードして置きます。\n"
+              "回線によっては数時間かかります。途中で止めても、次は続きから取ります。"))).pack(
             anchor="w", padx=12)
 
         row = ttk.Frame(self.root)
         row.pack(fill="x", **pad)
-        ttk.Label(row, text="置き場所").pack(side="left")
+        ttk.Label(row, text=_("置き場所")).pack(side="left")
         ttk.Entry(row, textvariable=self.dir_var).pack(side="left", fill="x", expand=True, padx=6)
-        ttk.Button(row, text="選ぶ…", command=self.pick_dir).pack(side="left")
-        ttk.Button(row, text="PCを調べる", command=self.do_check).pack(side="left", padx=(6, 0))
+        ttk.Button(row, text=_("選ぶ…"), command=self.pick_dir).pack(side="left")
+        ttk.Button(row, text=_("PCを調べる"), command=self.do_check).pack(side="left", padx=(6, 0))
         self.place_hint = ttk.Label(self.root, foreground="gray", justify="left", text=(
-            "外付けのハードディスクより、PC の中の SSD に置くと、動画づくりが速くなります"
-            "（モデルの読み込みが速いため）。"))
+            _("外付けのハードディスクより、PC の中の SSD に置くと、動画づくりが速くなります"
+              "（モデルの読み込みが速いため）。")))
         self.place_hint.pack(anchor="w", padx=12)
 
         self.tree = ttk.Treeview(self.root, columns=("value", "ok"), height=3)
-        self.tree.heading("#0", text="項目")
-        self.tree.heading("value", text="このPC")
-        self.tree.heading("ok", text="判定")
+        self.tree.heading("#0", text=_("項目"))
+        self.tree.heading("value", text=_("このPC"))
+        self.tree.heading("ok", text=_("判定"))
         self.tree.column("#0", width=160)
         self.tree.column("value", width=420)
         self.tree.column("ok", width=80, anchor="center")
@@ -74,9 +93,9 @@ class SetupWindow:
                                 wraplength=720)
         self.advice.pack(anchor="w", padx=12, pady=(4, 0))
 
-        prog = ttk.LabelFrame(self.root, text="進み具合")
+        prog = ttk.LabelFrame(self.root, text=_("進み具合"))
         prog.pack(fill="x", **pad)
-        ttk.Label(prog, textvariable=self.step_text, font=("", 10, "bold")).pack(anchor="w", padx=8)
+        ttk.Label(prog, textvariable=self.step_text, font=ui_font(10, bold=True)).pack(anchor="w", padx=8)
         self.bar_all = ttk.Progressbar(prog, maximum=100)
         self.bar_all.pack(fill="x", padx=8, pady=(4, 2))
         self.bar_one = ttk.Progressbar(prog, maximum=100)
@@ -87,19 +106,57 @@ class SetupWindow:
 
         btns = ttk.Frame(self.root)
         btns.pack(fill="x", **pad)
-        self.start_btn = ttk.Button(btns, text="準備を始める", state="disabled",
+        self.start_btn = ttk.Button(btns, text=_("準備を始める"), state="disabled",
                                     command=self.do_start)
         self.start_btn.pack(side="left")
-        self.stop_btn = ttk.Button(btns, text="止める", state="disabled", command=self.do_stop)
+        self.stop_btn = ttk.Button(btns, text=_("止める"), state="disabled", command=self.do_stop)
         self.stop_btn.pack(side="left", padx=6)
-        self.finish_btn = ttk.Button(btns, text="使い始める", state="disabled", command=self.finish)
+        self.finish_btn = ttk.Button(btns, text=_("使い始める"), state="disabled", command=self.finish)
         self.finish_btn.pack(side="right")
 
         self.log = scrolledtext.ScrolledText(self.root, height=8, state="disabled",
                                              font=("Consolas", 9))
         self.log.pack(fill="both", expand=True, **pad)
 
+        # 言語を変えて作り直したときも、今までの状態に戻す
+        home = getattr(self, "home", None)
+        have_checks = getattr(self, "checks", None) is not None
+        self.start_btn.configure(text=_("続きから始める") if home else _("準備を始める"))
+        if self.running:
+            self.start_btn.configure(state="disabled")
+            self.stop_btn.configure(state="normal")
+        elif (have_checks or home) and not self.finished:
+            self.start_btn.configure(state="normal")
+        if self.finished:
+            self.finish_btn.configure(state="normal")
+        if self.state_msg:
+            self.set_state(self.state_msg[0], **self.state_msg[1])
+        if have_checks:
+            self.show_checks()
+        if self.log_lines:
+            self.log.configure(state="normal")
+            self.log.insert("end", "\n".join(self.log_lines) + "\n")
+            self.log.see("end")
+            self.log.configure(state="disabled")
+
+    def change_language(self, code):
+        """準備画面の言語を変えて、その場で作り直す（まだ何も始まっていないとき）。"""
+        if self.running or code == I.current_language():
+            return
+        I.write_language_file(lang_path(), code)
+        I.set_language(code)
+        apply_fonts(self.root)
+        for w in self.root.winfo_children():
+            w.destroy()
+        self.build()
+
+    def set_state(self, text, **kw):
+        """状態の欄に出す。文言（日本語のキー）を覚えておき、言語を変えたときに訳し直す。"""
+        self.state_msg = (text, kw)
+        self.state_text.set(_(text, **kw))
+
     def write(self, text):
+        self.log_lines.append(text)
         self.log.configure(state="normal")
         self.log.insert("end", text + "\n")
         self.log.see("end")
@@ -113,20 +170,25 @@ class SetupWindow:
                 pass
 
     def pick_dir(self):
-        d = filedialog.askdirectory(parent=self.root, title="置き場所の親フォルダを選ぶ")
+        d = filedialog.askdirectory(parent=self.root, title=_("置き場所の親フォルダを選ぶ"))
         if d:
-            self.dir_var.set(os.path.join(os.path.normpath(d), "H3動画スタジオ"))
+            self.dir_var.set(os.path.join(os.path.normpath(d), NM.HOME_DIR_SUGGEST))
 
     # ---------- 調べる ----------
     def do_check(self):
-        self.tree.delete(*self.tree.get_children())
         self.checks = self.check_fn(self.dir_var.get())
-        for c in self.checks:
-            self.tree.insert("", "end", text=c.name, tags=() if c.ok else ("bad",),
-                             values=(c.value, "OK" if c.ok else "不足（動かない可能性が高い）"))
-        self.advice.configure(text="\n".join(
-            f"・{c.name}: 動かない可能性が高いです。{c.advice}" for c in self.checks if not c.ok))
+        self.show_checks()
         self.start_btn.configure(state="normal")
+
+    def show_checks(self):
+        self.tree.delete(*self.tree.get_children())
+        for c in self.checks:
+            self.tree.insert("", "end", text=c.show_name(), tags=() if c.ok else ("bad",),
+                             values=(c.show_value(), "OK" if c.ok else _("不足（動かない可能性が高い）")))
+        self.advice.configure(text="\n".join(
+            _("・{name}: 動かない可能性が高いです。{advice}", name=c.show_name(),
+              advice=c.show_advice())
+            for c in self.checks if not c.ok))
 
     # ---------- 準備 ----------
     def do_start(self):
@@ -134,23 +196,25 @@ class SetupWindow:
             return
         bad = [c for c in getattr(self, "checks", []) if not c.ok]
         if bad and not messagebox.askyesno(
-                "確認", "このPCでは動かない可能性が高いです。\n\n"
-                + "\n".join(f"・{c.name}: {c.advice}" for c in bad)
-                + "\n\nそれでも準備を始めますか？", parent=self.root):
+                _("確認"),
+                _("このPCでは動かない可能性が高いです。\n\n{items}\n\nそれでも準備を始めますか？",
+                  items="\n".join(_("・{name}: {advice}", name=c.show_name(), advice=c.show_advice())
+                                  for c in bad)),
+                parent=self.root):
             return
         home = Home(self.dir_var.get())
         if getattr(self, "home", None) is None and not messagebox.askyesno(
-                "置き場所の確認",
-                f"ここに約45GBを置きます。\n\n{home.root}\n\n"
-                "外付けのハードディスクより、PC の中の SSD に置くと動画づくりが速くなります。\n"
-                "別の場所にするときは「いいえ」を押して、置き場所を選び直してください。\n\n"
-                "この場所で準備を始めますか？", parent=self.root):
+                _("置き場所の確認"),
+                _("ここに約45GBを置きます。\n\n{root}\n\n"
+                  "外付けのハードディスクより、PC の中の SSD に置くと動画づくりが速くなります。\n"
+                  "別の場所にするときは「いいえ」を押して、置き場所を選び直してください。\n\n"
+                  "この場所で準備を始めますか？", root=home.root), parent=self.root):
             return
         try:
             home.ensure_dirs()
         except OSError as e:
-            messagebox.showerror("エラー", f"フォルダを作れませんでした:\n{home.root}\n\n{e}",
-                                 parent=self.root)
+            messagebox.showerror(_("エラー"), _("フォルダを作れませんでした:\n{root}\n\n{e}",
+                                              root=home.root, e=e), parent=self.root)
             return
         remember_home(home.root)
         self.home = home
@@ -158,9 +222,10 @@ class SetupWindow:
         self.stop_event.clear()
         self.t0 = time.time()
         self.base_done = None
-        self.start_btn.configure(state="disabled", text="続きから始める")
+        self.start_btn.configure(state="disabled", text=_("続きから始める"))
+        self.lang_cb.configure(state="disabled")
         self.stop_btn.configure(state="normal")
-        self.state_text.set("準備しています…")
+        self.set_state(N_("準備しています…"))
         self.thread = threading.Thread(target=self.work, args=(home,), daemon=True)
         self.thread.start()
 
@@ -178,12 +243,12 @@ class SetupWindow:
         except (DownloadError, InstallError) as e:
             self.emit("error", str(e))
         except Exception as e:     # 想定外も画面に出す（無反応に見せない）
-            self.emit("error", f"思わぬエラーが起きました: {e}")
+            self.emit("error", _("思わぬエラーが起きました: {e}", e=e))
 
     def do_stop(self):
         self.stop_event.set()
         self.stop_btn.configure(state="disabled")
-        self.state_text.set("止めています…")
+        self.set_state(N_("止めています…"))
 
     def poll(self):
         try:
@@ -212,34 +277,35 @@ class SetupWindow:
                 new = all_done - self.base_done      # 今回新しく取れた分だけで速さを出す
                 if new > 0 and spent > 5:
                     left = spent * (all_total - all_done) / new
-                    self.detail_text.set(f"{all_done / 1024 ** 3:.1f} / {all_total / 1024 ** 3:.1f}GB"
-                                         f"　残り 約{fmt_mmss(left)}")
+                    self.detail_text.set(_("{done:.1f} / {total:.1f}GB　残り 約{left}",
+                                           done=all_done / 1024 ** 3, total=all_total / 1024 ** 3,
+                                           left=fmt_mmss(left)))
             if one_total:
                 self.bar_one["value"] = one_done * 100 / one_total
         elif kind == "verify":
             self.bar_one["value"] = ev[1] * 100 / max(1, ev[2])
-            self.detail_text.set("ファイルが壊れていないか確かめています…")
+            self.detail_text.set(_("ファイルが壊れていないか確かめています…"))
         elif kind == "status":
-            self.state_text.set(ev[1])
-            self.write(ev[1])
+            self.state_text.set(ev[1])          # 経過の表示だけ。ログ欄には足さない
         elif kind == "line":
             self.write(ev[1])
         elif kind in ("finished", "stopped", "error"):
             self.running = False
             self.stop_btn.configure(state="disabled")
+            self.lang_cb.configure(state="readonly")
             if kind == "finished":
                 self.finished = True
                 self.bar_all["value"] = 100
-                self.state_text.set("準備ができました。「使い始める」を押してください。")
+                self.set_state(N_("準備ができました。「使い始める」を押してください。"))
                 self.finish_btn.configure(state="normal")
             elif kind == "stopped":
-                self.state_text.set("止めました。「続きから始める」で再開できます。")
+                self.set_state(N_("止めました。「続きから始める」で再開できます。"))
                 self.start_btn.configure(state="normal")
             else:
                 log_path = os.path.join(self.home.logs, "setup.log")
-                self.state_text.set(ev[1] + "\n「続きから始める」でもう一度試せます。"
-                                    f"\n詳しくは {log_path} を見てください。")
-                self.write("エラー: " + ev[1])
+                self.set_state(N_("{err}\n「続きから始める」でもう一度試せます。\n詳しくは {log} を見てください。"),
+                               err=ev[1], log=log_path)     # err は発生時に訳した文（そのまま出し直す）
+                self.write(_("エラー: {err}", err=ev[1]))
                 self.start_btn.configure(state="normal")
 
     def request_close(self):
@@ -248,14 +314,14 @@ class SetupWindow:
             return
         if self.running:
             if not messagebox.askyesno(
-                    "確認", "準備の途中です。止めて閉じますか？（次は続きから始められます）",
+                    _("確認"), _("準備の途中です。止めて閉じますか？（次は続きから始められます）"),
                     parent=self.root):
                 return
             self.closing = True
             self.stop_event.set()
             for b in (self.start_btn, self.stop_btn, self.finish_btn):
                 b.configure(state="disabled")
-            self.state_text.set("止めています…（止まったら閉じます）")
+            self.set_state(N_("止めています…（止まったら閉じます）"))
             self.close_deadline = time.time() + self.CLOSE_WAIT
             self.wait_close()
         else:
@@ -278,6 +344,7 @@ class SetupWindow:
 
 def run_setup(home_dir=None):
     root = tk.Tk()
+    apply_fonts(root)
     try:
         ttk.Style().theme_use("vista")
     except tk.TclError:

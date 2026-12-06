@@ -1,6 +1,8 @@
 """画面と処理で共通に使う小さな関数。"""
 import re
 
+from h3studio.scripts.h3s_i18n import _
+
 
 def first_number(text):
     return text.split(" ")[0]
@@ -22,10 +24,10 @@ def frame_count(seconds):
 def fmt_mmss(sec):
     sec = max(0, int(sec))
     if sec >= 3600:
-        return f"{sec // 3600}時間{(sec % 3600) // 60}分"
+        return _("{h}時間{m}分", h=sec // 3600, m=(sec % 3600) // 60)
     if sec >= 60:
-        return f"{sec // 60}分{sec % 60:02d}秒"
-    return f"{sec}秒"
+        return _("{m}分{s:02d}秒", m=sec // 60, s=sec % 60)
+    return _("{s}秒", s=sec)
 
 
-PROMPT_NUMBERING = re.compile(r"^\s*(?:[0-9０-９]+\s*[.,、．，)）:：]|[-・*])\s*")
+PROMPT_NUMBERING = re.compile(r"^\s*(?:[0-9０-９]+\s*[.,、．，)）:：]|[-・*])\s*")  # i18n-ok

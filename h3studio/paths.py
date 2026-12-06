@@ -5,7 +5,9 @@ import shutil
 import string
 import sys
 
-HOME_DIRNAME = "H3動画スタジオ"
+from h3studio.scripts import h3s_names as NM
+
+HOME_DIRNAME = "H3動画スタジオ"  # %APPDATA% の中の名前（今の利用者の home.txt があるので変えない）  # i18n-ok
 POINTER_NAME = "h3studio_home.txt"
 
 
@@ -19,6 +21,11 @@ def exe_dir():
 def appdata_pointer():
     base = os.environ.get("APPDATA") or os.path.expanduser("~")
     return os.path.join(base, HOME_DIRNAME, "home.txt")
+
+
+def lang_path():
+    """選んだ画面の言語を覚えておくファイル（home.txt と同じ場所。準備の前から読める）。"""
+    return os.path.join(os.path.dirname(appdata_pointer()), "lang.txt")
 
 
 def find_home():
@@ -68,7 +75,7 @@ def _free_bytes(drive):
 
 def suggest_home():
     best = max(fixed_drives(), key=_free_bytes)
-    return os.path.join(best, HOME_DIRNAME)
+    return os.path.join(best, NM.HOME_DIR_SUGGEST)
 
 
 class Home:
@@ -94,8 +101,8 @@ class Home:
         self.settings = os.path.join(self.data, "settings.json")
         self.library = os.path.join(self.data, "prompt_library.json")
         self.ratings = os.path.join(self.data, "ratings.json")
-        self.paste_root = os.path.join(self.data, "貼り付け画像")
-        self.out_root = os.path.join(self.root, "出力")
+        self.paste_root = NM.existing_or_new(self.data, NM.PASTE_ROOT_DIR, NM.LEGACY_PASTE_ROOT_DIR)
+        self.out_root = NM.existing_or_new(self.root, NM.OUT_ROOT_DIR, NM.LEGACY_OUT_ROOT_DIR)
 
     def ensure_dirs(self):
         for d in (self.data, self.logs, self.downloads, self.tools, self.scripts,

@@ -5,6 +5,8 @@ import re
 from tkinter import filedialog, messagebox
 
 from h3studio import runtime as R
+from h3studio.scripts import h3s_names as NM
+from h3studio.scripts.h3s_i18n import _
 from h3studio.ui.constants import *  # noqa: F401,F403
 from h3studio.util import fmt_mmss, frame_count, natural_key
 
@@ -26,7 +28,7 @@ class OutputMixin:
     def base_out_dir(self, folder):
         """日付フォルダを付ける前の、保存先の親。"""
         if self.inside.get() and folder:
-            return os.path.join(folder, INSIDE_NAME)
+            return NM.existing_or_new(folder, NM.VIDEOS_DIR, NM.LEGACY_VIDEOS_DIR)
         if self.outdir.get():
             return self.outdir.get()
         return os.path.join(self.out_root(), os.path.basename(folder.rstrip("\\/")))
@@ -43,7 +45,7 @@ class OutputMixin:
 
     def merge_base_dir(self, folder):
         """まとめた動画の保存先（日付フォルダを付ける前）。"""
-        return self.merge_dir.get() or os.path.join(self.base_out_dir(folder), "まとめ")
+        return self.merge_dir.get() or NM.existing_or_new(self.base_out_dir(folder), NM.MERGED_DIR, NM.LEGACY_MERGED_DIR)
 
     def merge_dest_for(self, folder):
         """まとめた動画を実際に入れる場所。日付ごとに分ける設定なら 20261024 を足す。"""
@@ -65,45 +67,49 @@ class OutputMixin:
         """2つの保存先と、今回実際に入る場所（日付フォルダ込み）を表示する。"""
         folder = self.folder.get().rstrip("\\/")
         if self.inside.get():
-            base = os.path.join(folder or "<画像フォルダ>", INSIDE_NAME)
-            head = "画像フォルダの中: "
+            base = (NM.existing_or_new(folder, NM.VIDEOS_DIR, NM.LEGACY_VIDEOS_DIR) if folder
+                    else os.path.join(_("<画像フォルダ>"), NM.VIDEOS_DIR))
+            self.outdir_note.set(_("画像フォルダの中: {path}", path=base))
         elif self.outdir.get():
             base = self.outdir.get()
-            head = ""
+            self.outdir_note.set(base)
         else:
-            name = os.path.basename(folder) or "<フォルダ名>"
+            name = os.path.basename(folder) or _("<フォルダ名>")
             base = os.path.join(R.OUT_ROOT, name)
-            head = "未設定（ホームフォルダの中）: "
-        self.outdir_note.set(head + base)
+            self.outdir_note.set(_("未設定（ホームフォルダの中）: {path}", path=base))
         if self.merge_dir.get():
-            mbase, mhead = self.merge_dir.get(), ""
+            mbase = self.merge_dir.get()
+            self.merge_note.set(mbase)
         else:
-            mbase, mhead = os.path.join(base, "まとめ"), "未設定（1本ずつの保存先の中）: "
-        self.merge_note.set(mhead + mbase)
+            mbase = NM.existing_or_new(base, NM.MERGED_DIR, NM.LEGACY_MERGED_DIR)
+            self.merge_note.set(_("未設定（1本ずつの保存先の中）: {path}", path=mbase))
         day = self.date_name()
         if self.datefolder.get():
-            self.where_note.set(f"今回の保存先 → 1本ずつ: {os.path.join(base, day)}\n"
-                                f"　　　　　　　 まとめ　: {os.path.join(mbase, day)}")
+            self.where_note.set(_("今回の保存先 → 1本ずつ: {each}\n"
+                                  "　　　　　　　 まとめ　: {merged}",
+                                  each=os.path.join(base, day), merged=os.path.join(mbase, day)))
         else:
-            self.where_note.set(f"今回の保存先 → 1本ずつ: {base}\n"
-                                f"　　　　　　　 まとめ　: {mbase}")
+            self.where_note.set(_("今回の保存先 → 1本ずつ: {each}\n"
+                                  "　　　　　　　 まとめ　: {merged}", each=base, merged=mbase))
 
     def on_datefolder(self):
         self.update_outdir_note()
         self.save_settings()
         self.refresh_folder()
-        self.write("日付ごとのフォルダ: "
-                   + ("使う" if self.datefolder.get() else "使わない")
-                   + f"  →  保存先 {self.out_dir_for(self.folder.get())}")
+        where = self.out_dir_for(self.folder.get())
+        if self.datefolder.get():
+            self.write(_("日付ごとのフォルダ: 使う  →  保存先 {path}", path=where))
+        else:
+            self.write(_("日付ごとのフォルダ: 使わない  →  保存先 {path}", path=where))
 
     def on_inside(self):
         self.update_outdir_note()
         self.save_settings()
         self.refresh_folder()       # 「作成済み」の色付けを保存先に合わせて読み直す
-        self.write("保存先: " + self.out_dir_for(self.folder.get()))
+        self.write(_("保存先: {path}", path=self.out_dir_for(self.folder.get())))
 
     def pick_outdir(self):
-        d = filedialog.askdirectory(title="動画の保存先を選んでください",
+        d = filedialog.askdirectory(title=_("動画の保存先を選んでください"),
                                     initialdir=self.outdir.get() or self.out_root())
         if not d:
             return
@@ -111,26 +117,26 @@ class OutputMixin:
         self.inside.set(False)        # 自分で選んだら、そちらを優先する
         self.update_outdir_note()
         self.save_settings()
-        self.write(f"出力先を変更しました: {self.outdir.get()}")
+        self.write(_("出力先を変更しました: {path}", path=self.outdir.get()))
         self.refresh_folder()      # 「作成済み」の色付けをやり直す
 
     def pick_merge_dir(self):
         """まとめた動画（つないだ4本を1本にしたもの）の保存先を選ぶ。"""
-        d = filedialog.askdirectory(title="まとめた動画の保存先を選んでください",
+        d = filedialog.askdirectory(title=_("まとめた動画の保存先を選んでください"),
                                     initialdir=self.merge_base_dir(self.folder.get()))
         if not d:
             return
         self.merge_dir.set(os.path.normpath(d))
         self.update_outdir_note()
         self.save_settings()
-        self.write(f"まとめた動画の保存先: {self.merge_dest_for(self.folder.get())}")
+        self.write(_("まとめた動画の保存先: {path}", path=self.merge_dest_for(self.folder.get())))
 
     def reset_outdir(self):
         self.outdir.set("")
         self.inside.set(False)
         self.update_outdir_note()
         self.save_settings()
-        self.write("1本ずつの保存先を未設定（ホームフォルダの中）に戻しました")
+        self.write(_("1本ずつの保存先を未設定（ホームフォルダの中）に戻しました"))
         self.refresh_folder()
 
     def clear_run_state(self):
@@ -138,6 +144,7 @@ class OutputMixin:
         self.reset_progress()
         self.cur_job_id = None
         self.last_line = ""
+        self.last_working = False
         if self.active_name:   # 中止したときのオレンジを、作りかけ扱い（赤）に戻す
             self.paint_cell(self.active_name,
                             BG_DONE if self.active_name in self.done_names else BG_FAILED)
@@ -157,7 +164,7 @@ class OutputMixin:
         self.stop_after_on = False
         self.bar_all["value"] = 0
         self.bar_one["value"] = 0
-        self.overall_text.set("待機中")
+        self.overall_text.set(_("待機中"))
         self.current_text.set("")
 
     # ---------- 画面 ----------
@@ -171,8 +178,8 @@ class OutputMixin:
                 path = self.out_root() if os.path.isdir(self.out_root()) else R.BASE
         try:
             os.startfile(path)
-            self.write(f"フォルダを開きました: {path}")
+            self.write(_("フォルダを開きました: {path}", path=path))
         except Exception as e:
-            messagebox.showerror("エラー", f"フォルダを開けませんでした:\n{path}\n\n{e}")
+            messagebox.showerror(_("エラー"), _("フォルダを開けませんでした:\n{path}\n\n{e}", path=path, e=e))
 
     # ---------- 一括生成 ----------

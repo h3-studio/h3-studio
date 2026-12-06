@@ -1,8 +1,11 @@
+import re
 import time
 import tkinter as tk
+from tkinter import ttk
 
 import pytest
 
+from h3studio import hardware as hw
 from h3studio.hardware import Check
 from h3studio.ui import setup_window as S
 
@@ -231,3 +234,124 @@ def test_resume_does_not_ask_place_again(root, tmp_path, monkeypatch):
     w.do_start()                                # 続きから始める
     assert spin(root, lambda: w.finished)
     assert len(asked) == 1
+
+
+def test_language_selector_rebuilds_in_place(root, tmp_path):
+    from h3studio.paths import lang_path
+    from h3studio.scripts import h3s_i18n as I
+    w = S.SetupWindow(root, str(tmp_path / "H3VideoStudio"),
+                      check_fn=lambda d: [Check("x", "1", True, "")])
+    w.do_check()
+    w.change_language("en")
+    assert I.current_language() == "en"
+    assert I.read_language_file(lang_path()) == "en"
+    assert w.dir_var.get().endswith("H3VideoStudio")
+    assert w.lang_cb.get() == "English"
+    assert len(w.tree.get_children()) == 1           # 調べた結果も残る
+    assert str(w.start_btn.cget("state")) == "normal"
+
+
+def test_language_selector_is_disabled_while_running(root, tmp_path, monkeypatch):
+    monkeypatch.setattr(S.installer, "deploy_scripts", lambda home: None)
+    w = S.SetupWindow(root, str(tmp_path / "H3VideoStudio"),
+                      install_fn=lambda home, emit, stop: time.sleep(0.5),
+                      trial_fn=lambda home, emit, stop: None)
+    w.do_check = lambda: None
+    w.do_start()
+    assert str(w.lang_cb.cget("state")) == "disabled"
+    assert spin(root, lambda: not w.running, sec=5)
+    assert str(w.lang_cb.cget("state")) == "readonly"
+
+
+def test_rebuild_after_finished_keeps_start_disabled(root, tmp_path):
+    w = S.SetupWindow(root, str(tmp_path / "H3VideoStudio"),
+                      check_fn=lambda d: [Check("x", "1", True, "")])
+    w.do_check()
+    w.finished = True
+    w.change_language("en")
+    assert str(w.start_btn.cget("state")) == "disabled"
+    assert str(w.finish_btn.cget("state")) == "normal"
+
+
+def test_language_combobox_ignores_mouse_wheel(root, tmp_path):
+    w = S.SetupWindow(root, str(tmp_path / "H3VideoStudio"))
+    assert w.lang_cb.bind("<MouseWheel>")
+
+
+JP = re.compile(r"[぀-ヿ一-鿿]")
+
+
+def widget_texts(w):
+    out = []
+    for opt in ("text", "label"):
+        try:
+            v = w.cget(opt)
+        except tk.TclError:
+            continue
+        if v:
+            out.append(str(v))
+    try:
+        var = w.cget("textvariable")
+        if str(var):
+            out.append(str(w.getvar(str(var))))
+    except tk.TclError:
+        pass
+    if isinstance(w, ttk.Treeview):
+        out += [w.heading(c, "text") for c in ("#0",) + tuple(w.cget("columns"))]
+    for c in w.winfo_children():
+        out += widget_texts(c)
+    return out
+
+
+@pytest.mark.parametrize("code,title", [("en", "H3 Video Studio"), ("zh-CN", "H3 视频工作室"),
+                                        ("ko", "H3 동영상 스튜디오")])
+def test_setup_window_has_no_japanese_in_other_languages(root, tmp_path, code, title):
+    from h3studio.scripts import h3s_i18n as I
+    I.set_language(code)
+    w = S.SetupWindow(root, str(tmp_path / "H3VideoStudio"),
+                      check_fn=lambda d: [Check("GPU", "x", False, "y")])
+    w.do_check()
+    assert title in root.title()
+    texts = [t for t in widget_texts(root) if t != "日本語"]
+    if code != "zh-CN":
+        assert [t for t in texts if JP.search(t)] == []
+    else:
+        assert [t for t in texts if re.search(r"[぀-ヿ]", t)] == []
+
+
+def test_state_text_is_retranslated_when_language_changes(root, tmp_path):
+    from h3studio.scripts import h3s_i18n as I
+    w = S.SetupWindow(root, str(tmp_path / "H3VideoStudio"),
+                      check_fn=lambda d: [Check("GPU", "x", True)])
+    w.handle(("stopped",))
+    assert "続きから始める" in w.state_text.get()
+    w.change_language("en")
+    assert w.state_text.get() == 'Stopped. You can resume with "Resume".'
+    assert I.current_language() == "en"
+
+
+def test_language_change_does_not_rerun_the_pc_check(root, tmp_path):
+    calls = []
+
+    def check(d):
+        calls.append(d)
+        return hw.evaluate([("RTX 3060 Ti", 8192)], 32, 20)
+
+    w = S.SetupWindow(root, str(tmp_path / "H3VideoStudio"), check_fn=check)
+    w.do_check()
+    assert w.tree.item(w.tree.get_children()[0], "text") == "グラフィックボード"
+    w.change_language("en")
+    assert len(calls) == 1
+    assert w.tree.item(w.tree.get_children()[0], "text") == "Graphics card"
+    assert "Insufficient" in w.tree.item(w.tree.get_children()[0], "values")[1]
+    assert "Free disk space" in w.advice.cget("text")
+    assert str(w.start_btn.cget("state")) == "normal"
+
+
+def test_status_event_updates_only_status_line(root, tmp_path):
+    w = S.SetupWindow(root, str(tmp_path / "h"), check_fn=lambda d: [],
+                      install_fn=lambda *a: None, trial_fn=lambda *a: "x")
+    before = list(w.log_lines)
+    w.handle(("status", "試しの動画を作っています 3秒"))
+    assert w.state_text.get() == "試しの動画を作っています 3秒"
+    assert w.log_lines == before

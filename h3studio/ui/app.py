@@ -15,7 +15,12 @@ from h3studio import APP_NAME, VERSION
 from h3studio import runtime as R
 from h3studio.comfy_server import local_open
 from h3studio.notify import notify
+from h3studio.paths import lang_path
+from h3studio.scripts import h3s_i18n as I
+from h3studio.scripts.h3s_i18n import N_, _
+from h3studio.scripts import h3s_names as NM
 from h3studio.ui.constants import *  # noqa: F401,F403
+from h3studio.ui.fonts import ui_font
 from h3studio.ui.mixin_folder import FolderMixin
 from h3studio.ui.mixin_output import OutputMixin
 from h3studio.ui.mixin_prompts import PromptMixin
@@ -29,13 +34,15 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
     def __init__(self, root, server=None):
         self.server = server
         self.root = root
-        root.title(f"{APP_NAME} {VERSION}")
+        self.restart_requested = False
+        root.title(f"{_(APP_NAME)} {VERSION}")
         # 画面に収まる範囲で、全部の欄が潰れずに見える大きさで開く
         sh = root.winfo_screenheight()
         root.geometry(f"960x{max(720, min(1360, sh - 80))}+20+10")
         self.proc = None
         self.msgs = queue.Queue()
         self.last_line = ""
+        self.last_working = False
         self.thumb_images = []   # PhotoImage は参照を持っていないと消える
         self.thumb_token = 0     # フォルダを切り替えたとき古い読み込みを捨てる印
         self.cur_job_id = None   # 今 ComfyUI で作っている1本の番号
@@ -53,9 +60,10 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         self.anchor_name = None  # 最後にチェックを操作した画像（範囲指定の基準）
         self.skipped = set()     # skip.txt から読んだ、使わないファイル名（小文字）
         self.folder = tk.StringVar()
-        self.mp = tk.StringVar(value="0.4 (標準)")
+        self.mp = tk.StringVar(value=choice_label("0.4", MP_NOTES))
+        self.server_ready = False
         self.seconds = tk.StringVar(value="5")
-        self.steps = tk.StringVar(value="20 (標準)")
+        self.steps = tk.StringVar(value=choice_label("20", STEP_NOTES))
         self.silent = tk.BooleanVar(value=False)
         self.vary_seed = tk.BooleanVar(value=False)
         self.chain = tk.BooleanVar(value=False)      # 前の動画の最後の場面から次を作る
@@ -66,7 +74,7 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         self.merge_dir = tk.StringVar(value="")       # まとめた動画の保存先（空なら 1本ずつの保存先\\まとめ）
         self.merge_note = tk.StringVar(value="")
         self.where_note = tk.StringVar(value="")
-        self.translate = tk.BooleanVar(value=False)  # 作る前に日本語を英語に訳す（既定オフ）
+        self.translate = tk.BooleanVar(value=False)  # 作る前にプロンプトを英語に訳す（既定オフ）
         self.suffix = tk.StringVar(value="")         # 全部のプロンプトの末尾に足す文（共通）
         self.use_suffix = tk.BooleanVar(value=True)  # 末尾に足すか
         self.aborted = False                         # 今回の実行を「中止」で止めたか
@@ -77,8 +85,8 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         self.datefolder = tk.BooleanVar(value=True)  # 日付ごとにフォルダを分ける
         self.inside = tk.BooleanVar(value=True)      # 画像フォルダの中に「動画」を作る
         self.outdir_note = tk.StringVar(value="")
-        self.status = tk.StringVar(value="確認中…")
-        self.overall_text = tk.StringVar(value="待機中")
+        self.status = tk.StringVar(value=_("確認中…"))
+        self.overall_text = tk.StringVar(value=_("待機中"))
         self.eta_text = tk.StringVar(value="")
         self.current_text = tk.StringVar(value="")
         self.reset_progress()
@@ -133,12 +141,13 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
     def on_tk_error(self, exc, val, tb):
         detail = "".join(traceback.format_exception(exc, val, tb))
         try:
-            self.write("エラーが起きました: " + str(val))
+            self.write(_("エラーが起きました: {val}", val=val))
             for line in detail.strip().splitlines()[-6:]:
                 self.write("    " + line)
         except Exception:
             pass
-        messagebox.showerror("エラー", f"{val}\n\n詳しい内容は下のログに出ています。")
+        messagebox.showerror(_("エラー"),
+                             _("{val}\n\n詳しい内容は下のログに出ています。", val=val))
         try:
             with open(os.path.join(R.LOGS, "studio.log"), "a", encoding="utf-8") as f:
                 f.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n")
@@ -159,7 +168,7 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         """選んだ秒数が実際に何秒になるかを横に出す（17フレーム単位に切り上がるため）。"""
         try:
             n = frame_count(self.seconds.get())
-            self.sec_note.configure(text=f"→ 実際は {n / 24:.1f}秒")
+            self.sec_note.configure(text=_("→ 実際は {sec:.1f}秒", sec=n / 24))
         except Exception:
             self.sec_note.configure(text="")
 
@@ -173,35 +182,39 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         self.status_label = ttk.Label(top, textvariable=self.status, foreground="gray")
         self.status_label.pack(side="left", padx=(4, 12))
 
-        box = ttk.LabelFrame(self.root, text="1. 画像の入ったフォルダ")
+        box = ttk.LabelFrame(self.root, text=_("1. 画像の入ったフォルダ"))
         box.pack(fill="x", **pad)
         row = ttk.Frame(box)
         row.pack(fill="x", padx=8, pady=6)
         ttk.Entry(row, textvariable=self.folder).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="画像から選ぶ…", command=self.pick_by_image).pack(side="left",
+        ttk.Button(row, text=_("画像から選ぶ…"), command=self.pick_by_image).pack(side="left",
                                                                                 padx=4)
-        ttk.Button(row, text="フォルダで選ぶ…", command=self.pick_folder).pack(side="left")
-        ttk.Button(row, text="画像を貼り付ける", command=self.paste_images).pack(side="left",
+        ttk.Button(row, text=_("フォルダで選ぶ…"), command=self.pick_folder).pack(side="left")
+        ttk.Button(row, text=_("画像を貼り付ける"), command=self.paste_images).pack(side="left",
                                                                                   padx=4)
-        ttk.Checkbutton(row, text="サムネイル表示", variable=self.show_thumbs,
+        ttk.Checkbutton(row, text=_("サムネイル表示"), variable=self.show_thumbs,
                         command=self.on_show_thumbs).pack(side="left", padx=(4, 0))
 
         row2 = ttk.Frame(box)
         row2.pack(fill="x", padx=8)
-        self.count_label = ttk.Label(row2, text="フォルダを選ぶと中身を表示します",
+        self.count_label = ttk.Label(row2, text=_("フォルダを選ぶと中身を表示します"),
                                      foreground="gray")
         self.count_label.pack(side="left")
-        for txt, col in (("■生成中", BG_ACTIVE), ("■作成済み", BG_DONE),
-                         ("■飛ばした/失敗", BG_FAILED)):
-            tk.Label(row2, text=txt, fg=col, bg=self.root.cget("bg")).pack(side="left", padx=(8, 0))
-        ttk.Button(row2, text="これ以前使う", width=12,
+        ttk.Button(row2, text=_("これ以前使う"), width=-12,
                    command=lambda: self.range_use("before")).pack(side="right")
-        ttk.Button(row2, text="これ以降使う", width=12,
+        ttk.Button(row2, text=_("これ以降使う"), width=-12,
                    command=lambda: self.range_use("after")).pack(side="right", padx=4)
-        ttk.Button(row2, text="すべて外す", width=10,
+        ttk.Button(row2, text=_("すべて外す"), width=-10,
                    command=lambda: self.check_all(False)).pack(side="right", padx=(12, 4))
-        ttk.Button(row2, text="すべて使う", width=10,
+        ttk.Button(row2, text=_("すべて使う"), width=-10,
                    command=lambda: self.check_all(True)).pack(side="right")
+
+        row2b = ttk.Frame(box)          # 説明と色の凡例（ボタンの段とは別の段）
+        row2b.pack(fill="x", padx=8, pady=(0, 2))
+        ttk.Label(row2b, text=_("※ ダブルクリックで拡大"), foreground="gray").pack(side="left")
+        for txt, col in ((N_("■生成中"), BG_ACTIVE), (N_("■作成済み"), BG_DONE),
+                         (N_("■飛ばした/失敗"), BG_FAILED)):
+            tk.Label(row2b, text=_(txt), fg=col, bg=self.root.cget("bg")).pack(side="left", padx=(8, 0))
 
         strip = ttk.Frame(box)
         self.thumb_strip = strip
@@ -221,76 +234,76 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         self.thumb_canvas.bind("<MouseWheel>", lambda e: self.thumb_canvas.xview_scroll(
             -1 if e.delta > 0 else 1, "units"))
 
-        box2 = ttk.LabelFrame(self.root, text="2. プロンプト（枠1つ＝プロンプト1つ。"
-                                              "1枚の画像ごとに、上の枠から順に全部作ります）")
+        box2 = ttk.LabelFrame(self.root, text=_("2. プロンプト（枠1つ＝プロンプト1つ。"
+                                                "1枚の画像ごとに、上の枠から順に全部作ります）"))
         box2.pack(fill="both", expand=True, **pad)
         r2 = ttk.Frame(box2)
         r2.pack(side="bottom", fill="x", padx=8, pady=(0, 6))
         rs = ttk.Frame(box2)            # 全部のプロンプトに共通の文（枠の下・ボタンの上）
         rs.pack(side="bottom", fill="x", padx=8, pady=(2, 4))
-        ttk.Checkbutton(rs, text="全部のプロンプトの末尾に足す文（共通）", variable=self.use_suffix,
+        ttk.Checkbutton(rs, text=_("全部のプロンプトの末尾に足す文（共通）"), variable=self.use_suffix,
                         command=self.save_settings).pack(side="left")
         self.suffix_entry = ttk.Entry(rs, textvariable=self.suffix)
         self.suffix_entry.pack(side="left", fill="x", expand=True, padx=(6, 0))
         self.suffix_entry.bind("<FocusOut>", lambda e: self.save_settings())
         self.pbox = PromptBoxes(box2, self.update_plan)
-        ttk.Button(r2, text="＋ 枠を追加", command=self.pbox.add_box).pack(side="left")
-        self.pbox.undo_btn = ttk.Button(r2, text="元に戻す", state="disabled",
+        ttk.Button(r2, text=_("＋ 枠を追加"), command=self.pbox.add_box).pack(side="left")
+        self.pbox.undo_btn = ttk.Button(r2, text=_("元に戻す"), state="disabled",
                                         command=self.undo_prompts)
         self.pbox.undo_btn.pack(side="left", padx=6)
-        ttk.Label(r2, text="フォルダの prompts.txt に保存されます",
+        ttk.Label(r2, text=_("フォルダの prompts.txt に保存されます"),
                   foreground="gray").pack(side="left")
-        ttk.Button(r2, text="プロンプトをクリア", command=self.clear_prompts).pack(side="right")
-        ttk.Button(r2, text="プロンプトを追加…", command=self.open_library).pack(
+        ttk.Button(r2, text=_("プロンプトをクリア"), command=self.clear_prompts).pack(side="right")
+        ttk.Button(r2, text=_("プロンプトを追加…"), command=self.open_library).pack(
             side="right", padx=6)
-        ttk.Button(r2, text="保存する", command=self.save_prompts_now).pack(side="right")
+        ttk.Button(r2, text=_("保存する"), command=self.save_prompts_now).pack(side="right")
 
-        box3 = ttk.LabelFrame(self.root, text="3. 設定")
+        box3 = ttk.LabelFrame(self.root, text=_("3. 設定"))
         box3.pack(fill="x", **pad)
         g = ttk.Frame(box3)
         g.pack(fill="x", padx=8, pady=6)
-        ttk.Label(g, text="大きさ").grid(row=0, column=0, sticky="w")
-        ttk.Combobox(g, textvariable=self.mp, values=MP_CHOICES, width=16,
+        ttk.Label(g, text=_("大きさ")).grid(row=0, column=0, sticky="w")
+        ttk.Combobox(g, textvariable=self.mp, values=mp_choices(), width=combo_width(mp_choices(), 16),
                      state="readonly").grid(row=0, column=1, padx=(4, 16))
-        ttk.Label(g, text="秒数").grid(row=0, column=2, sticky="w")
+        ttk.Label(g, text=_("秒数")).grid(row=0, column=2, sticky="w")
         cb = ttk.Combobox(g, textvariable=self.seconds, values=SEC_CHOICES, width=6,
                           state="readonly")
         cb.grid(row=0, column=3, padx=(4, 2))
-        self.sec_note = ttk.Label(g, text="", foreground="gray", width=12)
+        self.sec_note = ttk.Label(g, text="", foreground="gray", width=-12)
         self.sec_note.grid(row=0, column=4, sticky="w", padx=(0, 10))
         cb.bind("<<ComboboxSelected>>", lambda e: self.update_sec_note())
         self.update_sec_note()
-        ttk.Label(g, text="品質(ステップ)").grid(row=0, column=5, sticky="w")
-        ttk.Combobox(g, textvariable=self.steps, values=STEP_CHOICES, width=12,
+        ttk.Label(g, text=_("品質(ステップ)")).grid(row=0, column=5, sticky="w")
+        ttk.Combobox(g, textvariable=self.steps, values=step_choices(), width=combo_width(step_choices(), 12),
                      state="readonly").grid(row=0, column=6, padx=(4, 16))
-        ttk.Checkbutton(g, text="音声なしで保存", variable=self.silent).grid(
+        ttk.Checkbutton(g, text=_("音声なしで保存"), variable=self.silent).grid(
             row=1, column=1, sticky="w", pady=4)
-        ttk.Checkbutton(g, text="プロンプトごとに別のseed", variable=self.vary_seed).grid(
+        ttk.Checkbutton(g, text=_("プロンプトごとに別のseed"), variable=self.vary_seed).grid(
             row=1, column=3, columnspan=2, sticky="w", pady=4)
-        ttk.Checkbutton(g, text="つなげて作る（プロンプト2からは、前の動画の最後の場面を元に作る）",
+        ttk.Checkbutton(g, text=_("つなげて作る（プロンプト2からは、前の動画の最後の場面を元に作る）"),
                         variable=self.chain, command=self.on_chain).grid(
             row=2, column=1, columnspan=6, sticky="w")
         self.auto_merge_cb = ttk.Checkbutton(
-            g, text="1枚の画像の分ができるたびに、つないだ動画を1本にまとめる（下の「まとめた動画」の保存先へ）",
+            g, text=_("1枚の画像の分ができるたびに、つないだ動画を1本にまとめる（下の「まとめた動画」の保存先へ）"),
             variable=self.auto_merge)
         self.auto_merge_cb.grid(row=3, column=1, columnspan=6, sticky="w", padx=(20, 0))
-        ttk.Checkbutton(g, text="作る前に日本語を英語に訳す（インターネットの無料翻訳を使います）",
+        ttk.Checkbutton(g, text=_("作る前にプロンプトを英語に訳す（インターネットの無料翻訳を使います）"),
                         variable=self.translate, command=self.save_settings).grid(
             row=4, column=1, columnspan=6, sticky="w", pady=(4, 0))
-        ttk.Label(g, text="英語で書くと、書いた通りの動画になりやすくなります",
+        ttk.Label(g, text=_("英語で書くと、書いた通りの動画になりやすくなります"),
                   foreground="gray").grid(row=5, column=1, columnspan=6, sticky="w",
                                              padx=(20, 0))
         self.on_chain()
 
         row5 = ttk.Frame(box3)
         row5.pack(fill="x", padx=8, pady=(0, 4))
-        ttk.Label(row5, text="1枚の画像から").pack(side="left")
+        ttk.Label(row5, text=_("1枚の画像から")).pack(side="left")
         # 選べるのはプロンプトの数の倍数だけ（プロンプト3つなら 3・6・9…）
         self.total_cb = ttk.Combobox(row5, textvariable=self.total, values=COUNT_CHOICES,
                                      width=4, state="readonly")
         self.total_cb.pack(side="left", padx=4)
         self.total_cb.bind("<<ComboboxSelected>>", lambda e: self.on_total())
-        self.count_note = ttk.Label(row5, text="本作る", foreground="gray")
+        self.count_note = ttk.Label(row5, text=_("本作る"), foreground="gray")
         self.count_note.pack(side="left")
         self.count.trace_add("write", lambda *a: self.update_plan())
         self.plan_note = ttk.Label(row5, text="", foreground="gray")
@@ -298,26 +311,26 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
 
         row7 = ttk.Frame(box3)
         row7.pack(fill="x", padx=8, pady=(0, 2))
-        ttk.Checkbutton(row7, text=f"選んだ画像フォルダの中に「{INSIDE_NAME}」フォルダを作って保存する",
+        ttk.Checkbutton(row7, text=_("選んだ画像フォルダの中に「{name}」フォルダを作って保存する", name=NM.VIDEOS_DIR),
                         variable=self.inside, command=self.on_inside).pack(side="left")
-        ttk.Label(row7, text="（外すと、下の「まとめる前の動画」の保存先へ）",
+        ttk.Label(row7, text=_("（外すと、下の「まとめる前の動画」の保存先へ）"),
                   foreground="gray").pack(side="left")
 
         dirs = ttk.Frame(box3)
         dirs.pack(fill="x", padx=8, pady=(0, 2))
         dirs.columnconfigure(1, weight=1)
-        ttk.Label(dirs, text="まとめる前の動画（1本ずつ）").grid(row=0, column=0, sticky="w")
+        ttk.Label(dirs, text=_("まとめる前の動画（1本ずつ）")).grid(row=0, column=0, sticky="w")
         ttk.Entry(dirs, textvariable=self.outdir_note, state="readonly").grid(
             row=0, column=1, sticky="ew", padx=6, pady=2)
-        ttk.Button(dirs, text="選ぶ…", command=self.pick_outdir).grid(row=0, column=2)
-        ttk.Label(dirs, text="まとめた動画（つないで1本）").grid(row=1, column=0, sticky="w")
+        ttk.Button(dirs, text=_("選ぶ…"), command=self.pick_outdir).grid(row=0, column=2)
+        ttk.Label(dirs, text=_("まとめた動画（つないで1本）")).grid(row=1, column=0, sticky="w")
         ttk.Entry(dirs, textvariable=self.merge_note, state="readonly").grid(
             row=1, column=1, sticky="ew", padx=6, pady=2)
-        ttk.Button(dirs, text="選ぶ…", command=self.pick_merge_dir).grid(row=1, column=2)
+        ttk.Button(dirs, text=_("選ぶ…"), command=self.pick_merge_dir).grid(row=1, column=2)
 
         row4 = ttk.Frame(box3)
         row4.pack(fill="x", padx=8, pady=(0, 2))
-        ttk.Checkbutton(row4, text="日付ごとにフォルダを分ける（どちらの保存先にも、その下に日付のフォルダを作る）",
+        ttk.Checkbutton(row4, text=_("日付ごとにフォルダを分ける（どちらの保存先にも、その下に日付のフォルダを作る）"),
                         variable=self.datefolder,
                         command=self.on_datefolder).pack(side="left")
         row8 = ttk.Frame(box3)
@@ -327,45 +340,45 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
 
         r3 = ttk.Frame(self.root)
         r3.pack(fill="x", **pad)
-        self.run_btn = ttk.Button(r3, text="動画を作る", command=self.start_batch)
+        self.run_btn = ttk.Button(r3, text=_("動画を作る"), command=self.start_batch)
         self.run_btn.pack(side="left")
-        self.stop_btn = ttk.Button(r3, text="中止", command=self.stop_batch, state="disabled")
+        self.stop_btn = ttk.Button(r3, text=_("中止"), command=self.stop_batch, state="disabled")
         self.stop_btn.pack(side="left", padx=6)
-        self.skip_btn = ttk.Button(r3, text="次の動画", command=self.skip_current,
+        self.skip_btn = ttk.Button(r3, text=_("次の動画"), command=self.skip_current,
                                    state="disabled")
         self.skip_btn.pack(side="left")
         # 今の1本は最後まで作って、そこで止まる（もう一度押すと取り消し）
-        self.after_btn = ttk.Button(r3, text="この1本で停止", command=self.toggle_stop_after,
+        self.after_btn = ttk.Button(r3, text=_("この1本で停止"), command=self.toggle_stop_after,
                                     state="disabled")
         self.after_btn.pack(side="left", padx=(6, 0))
-        ttk.Button(r3, text="出来た動画を見る…", command=self.open_videos).pack(
-            side="left", padx=6)
-        ttk.Button(r3, text="評価の集計…", command=self.open_stats).pack(side="left")
-        ttk.Button(r3, text="出力フォルダを開く", command=self.open_output).pack(side="left")
-        ttk.Button(r3, text="動画を繋げる", command=self.join_videos).pack(side="right")
-        ttk.Button(r3, text="つないだ動画をまとめる", command=self.join_chains).pack(
-            side="right", padx=(6, 0))
-        ttk.Button(r3, text="音を消す", command=self.strip_audio).pack(side="right", padx=6)
+        r3b = ttk.Frame(self.root)      # 動画を見る・まとめる・音を消すなどの段
+        r3b.pack(fill="x", padx=8, pady=(0, 4))
+        ttk.Button(r3b, text=_("出来た動画を見る…"), command=self.open_videos).pack(side="left")
+        ttk.Button(r3b, text=_("評価の集計…"), command=self.open_stats).pack(side="left", padx=6)
+        ttk.Button(r3b, text=_("出力フォルダを開く"), command=self.open_output).pack(side="left")
+        ttk.Button(r3b, text=_("音を消す"), command=self.strip_audio).pack(side="left", padx=6)
+        ttk.Button(r3b, text=_("つないだ動画をまとめる"), command=self.join_chains).pack(side="left")
+        ttk.Button(r3b, text=_("動画を繋げる"), command=self.join_videos).pack(side="left", padx=6)
 
         # ---- 進み具合 ----
-        prog = ttk.LabelFrame(self.root, text="進み具合")
+        prog = ttk.LabelFrame(self.root, text=_("進み具合"))
         prog.pack(fill="x", **pad)
         inner = ttk.Frame(prog)
         inner.pack(fill="x", padx=8, pady=6)
         inner.columnconfigure(1, weight=1)
 
-        ttk.Label(inner, text="全体").grid(row=0, column=0, sticky="w")
+        ttk.Label(inner, text=_("全体")).grid(row=0, column=0, sticky="w")
         self.bar_all = ttk.Progressbar(inner, mode="determinate", maximum=100)
         self.bar_all.grid(row=0, column=1, sticky="ew", padx=8)
         ttk.Label(inner, textvariable=self.overall_text, width=22).grid(row=0, column=2, sticky="w")
 
-        ttk.Label(inner, text="今の1本").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(inner, text=_("今の1本")).grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.bar_one = ttk.Progressbar(inner, mode="determinate", maximum=100)
         self.bar_one.grid(row=1, column=1, sticky="ew", padx=8, pady=(6, 0))
         ttk.Label(inner, textvariable=self.current_text, width=22).grid(
             row=1, column=2, sticky="w", pady=(6, 0))
 
-        self.eta_label = ttk.Label(prog, textvariable=self.eta_text, font=("", 10, "bold"))
+        self.eta_label = ttk.Label(prog, textvariable=self.eta_text, font=ui_font(10, bold=True))
         self.eta_label.pack(anchor="w", padx=8, pady=(0, 6))
 
         self.log = scrolledtext.ScrolledText(self.root, height=7, state="disabled",
@@ -375,15 +388,44 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
     def build_menu(self):
         bar = tk.Menu(self.root)
         m = tk.Menu(bar, tearoff=0)
-        m.add_command(label="ログのフォルダを開く", command=lambda: os.startfile(R.LOGS))
-        m.add_command(label="データのフォルダを開く", command=lambda: os.startfile(R.HOME.data))
+        m.add_command(label=_("ログのフォルダを開く"), command=lambda: os.startfile(R.LOGS))
+        m.add_command(label=_("データのフォルダを開く"), command=lambda: os.startfile(R.HOME.data))
         m.add_separator()
-        m.add_command(label="バージョン情報", command=lambda: messagebox.showinfo(
-            "バージョン情報",
-            f"{APP_NAME} {VERSION}\n\n動画の生成には MiniMax H3（MiniMax H3 Community License）"
-            f"と ComfyUI を使っています。\nホームフォルダ: {R.BASE}"))
-        bar.add_cascade(label="ヘルプ", menu=m)
+        m.add_command(label=_("バージョン情報"), command=lambda: messagebox.showinfo(
+            _("バージョン情報"),
+            _("{app} {version}\n\n動画の生成には MiniMax H3（MiniMax H3 Community License）"
+              "と ComfyUI を使っています。\nホームフォルダ: {base}",
+              app=_(APP_NAME), version=VERSION, base=R.BASE)))
+        bar.add_cascade(label=_("ヘルプ"), menu=m)
+        lm = tk.Menu(bar, tearoff=0)
+        self.lang_var = tk.StringVar(value=I.current_language())
+        for code, name in I.LANGUAGES:
+            lm.add_radiobutton(label=name, value=code, variable=self.lang_var,
+                               command=lambda c=code: self.change_language(c))
+        bar.add_cascade(label=_("言語 / Language"), menu=lm)
         self.root.configure(menu=bar)
+
+    def change_language(self, code):
+        """言語を変える。生成中でなければ設定を保存して開き直す。"""
+        if code == I.current_language():
+            if I.read_language_file(lang_path()) != code:     # 生成中に選んだ言語を取り消した
+                I.write_language_file(lang_path(), code)
+            self.lang_var.set(code)
+            return
+        if self.proc:
+            I.write_language_file(lang_path(), code)
+            self.lang_var.set(I.current_language())
+            messagebox.showinfo(_("言語 / Language"),
+                                _("動画を作っている途中なので、次に開いたときから切り替わります。"))
+            return
+        if not messagebox.askyesno(_("言語 / Language"),
+                                   _("言語を変えるためにアプリを開き直します。よろしいですか？")):
+            self.lang_var.set(I.current_language())
+            return
+        I.write_language_file(lang_path(), code)
+        self.restart_requested = True
+        self.save_settings()
+        self.root.destroy()
 
     # ---------- 設定の保存 ----------
     def load_settings(self):
@@ -396,9 +438,9 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         self.translate.set(d.get("translate", False))
         self.suffix.set(d.get("suffix", ""))
         self.use_suffix.set(d.get("use_suffix", True))
-        self.mp.set(d.get("mp", self.mp.get()))
+        self.mp.set(choice_label(first_number(str(d.get("mp", "0.4"))), MP_NOTES))
         self.seconds.set(d.get("seconds", self.seconds.get()))
-        self.steps.set(d.get("steps", self.steps.get()))
+        self.steps.set(choice_label(first_number(str(d.get("steps", "20"))), STEP_NOTES))
         self.silent.set(d.get("silent", False))
         self.vary_seed.set(d.get("vary_seed", False))
         self.chain.set(d.get("chain", False))
@@ -419,8 +461,8 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
 
     def save_settings(self):
         try:
-            json.dump({"folder": self.folder.get(), "mp": self.mp.get(),
-                       "seconds": self.seconds.get(), "steps": self.steps.get(),
+            json.dump({"folder": self.folder.get(), "mp": first_number(self.mp.get()),
+                       "seconds": self.seconds.get(), "steps": first_number(self.steps.get()),
                        "silent": self.silent.get(), "vary_seed": self.vary_seed.get(),
                        "chain": self.chain.get(),
                        "auto_merge": self.auto_merge.get(),
@@ -445,7 +487,7 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         """起動したとき、前回のプロンプトの枠と、前回のフォルダの表示を戻す。"""
         if self.saved_prompts:
             self.pbox.set_list(self.saved_prompts)
-            self.write(f"前回のプロンプト（{len(self.saved_prompts)}枠）を戻しました")
+            self.write(_("前回のプロンプト（{n}枠）を戻しました", n=len(self.saved_prompts)))
         if os.path.isdir(self.folder.get()):
             if self.saved_prompts:
                 self.refresh_folder()      # 表示だけ作り直す（枠は戻した分のまま）
@@ -470,27 +512,22 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
             except queue.Empty:
                 break
             if kind == "line":
-                if text.startswith("[JOB] "):     # 画面には出さず、番号だけ覚える
-                    self.cur_job_id = text[6:].strip()
+                mark, payload = NM.split_marker(text)
+                if mark == "JOB":                      # 画面には出さず、番号だけ覚える
+                    self.cur_job_id = payload.strip()
                     continue
-                same = "生成中…" in text and "生成中…" in self.last_line
-                self.write(text, replace_last=same)
-                self.last_line = text
-                self.parse_progress(text)
+                if mark in NM.HIDDEN_MARKERS:
+                    self.handle_marker(mark, payload)
+                    continue
+                working = mark == "WORKING"
+                shown = payload if working else text
+                self.write(shown, replace_last=working and self.last_working)
+                self.last_working = working
+                self.last_line = shown
+                self.parse_progress(shown)
             elif kind == "call":        # 裏の処理から画面を触るための仕組み
                 try:
                     text()
-                except Exception:
-                    pass
-            elif kind == "video_dur":
-                win, lb, files, path, i, sec = text
-                try:
-                    if win.winfo_exists() and i < lb.size() and i < len(files) \
-                            and files[i] == path:
-                        line = lb.get(i)
-                        lb.delete(i)
-                        lb.insert(i, line.replace(
-                            "読み込み中…", f"{sec:5.1f}秒" if sec else "     ?"))
                 except Exception:
                     pass
             elif kind == "thumb":
@@ -504,32 +541,32 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
                 self.run_btn.configure(state="normal")
                 self.stop_btn.configure(state="disabled")
                 self.skip_btn.configure(state="disabled")
-                self.after_btn.configure(state="disabled", text="この1本で停止")
+                self.after_btn.configure(state="disabled", text=_("この1本で停止"))
                 rc_proc = self.proc
                 self.proc = None
                 finished_all = bool(self.total_jobs) and self.done_jobs >= self.total_jobs
-                msg = "終了しました"
+                msg = _("終了しました")
                 rc = getattr(rc_proc, "returncode", 0)
                 if self.aborted:
-                    msg = "中止しました"
+                    msg = _("中止しました")
                 elif rc == 2:      # 全部の仕事は終えたが、失敗した動画がある
-                    msg = "終わりました（失敗した動画があります。ログを見てください）"
+                    msg = _("終わりました（失敗した動画があります。ログを見てください）")
                 elif rc not in (0, None):
-                    msg = "エラーで止まりました（ログを見てください）"
+                    msg = _("エラーで止まりました（ログを見てください）")
                 if self.aborted or rc not in (0, None):
                     finished_all = False
                 elif getattr(self, "stop_after_on", False) and not finished_all:
-                    msg = f"予約どおり停止しました（{self.done_jobs}本 作成）"
+                    msg = _("予約どおり停止しました（{n}本 作成）", n=self.done_jobs)
                 if finished_all:
-                    msg = (f"すべて完了しました（{self.done_jobs}本 / "
-                           f"{fmt_mmss(time.time() - self.run_start)}）"
-                           if self.run_start else "すべて完了しました")
+                    msg = (_("すべて完了しました（{n}本 / {time}）", n=self.done_jobs,
+                             time=fmt_mmss(time.time() - self.run_start))
+                           if self.run_start else _("すべて完了しました"))
                 # 次の実行に前回の状態を持ち越さないよう、ここで全部ご破算にする
                 self.clear_run_state()
                 if finished_all:
                     self.bar_all["value"] = 100
                 self.eta_text.set(msg)
-                notify(APP_NAME, msg)
+                notify(_(APP_NAME), msg)
                 self.refresh_folder()    # 画像のチェックを今の中身で読み直す
                 self.run_chain = False
                 self.aborted = False
@@ -548,30 +585,20 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
             est += FIRST_LOAD_SECONDS
         return est
 
-    def parse_progress(self, text):
-        m = RE_TOTAL.search(text)
-        if m:
-            self.total_jobs = int(m.group(1))
+    def handle_marker(self, mark, payload):
+        """生成スクリプトの目印で進み具合を進める（言語に関係なく動く）。"""
+        if mark == "TOTAL":
+            self.total_jobs = int(payload)
             self.done_jobs = 0
             self.durations = []
             self.run_start = time.time()
             self.bar_all["value"] = 0
             self.update_labels()
-            return
-        m = RE_JOB.match(text) or RE_JOB_SIMPLE.match(text)
-        if m:
-            self.cur_index = int(m.group(1))
-            self.total_jobs = int(m.group(2))
-            self.cur_start = time.time()
-            self.bar_one["value"] = 0
-            if m.lastindex and m.lastindex >= 3:
-                self.mark_active(m.group(3).strip())
-            self.update_labels()
-            return
-        m = RE_DONE.search(text)
-        if m:
+        elif mark == "ACTIVE":
+            self.mark_active(payload.strip())
+        elif mark == "DONE":
             if self.models_warm:
-                self.durations.append(float(m.group(1)) * 60)
+                self.durations.append(float(payload) * 60)
             else:                     # 最初の1本はモデルの読み込み込みなので、平均に入れない
                 self.models_warm = True
             self.done_jobs += 1
@@ -579,17 +606,26 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
             self.bar_one["value"] = 100
             self.mark_finished(self.active_name)
             self.update_labels()
-            return
-        if RE_SKIP_DONE.search(text) or text.startswith("  失敗:"):
+        elif mark in ("SKIPPED", "FAILED"):
             self.cur_start = None
             self.mark_finished(self.active_name, made=False)
+
+    def parse_progress(self, text):
+        m = RE_JOB_SIMPLE.match(text)
+        if m:
+            self.cur_index = int(m.group(1))
+            self.total_jobs = int(m.group(2))
+            self.cur_start = time.time()
+            self.bar_one["value"] = 0
+            self.update_labels()
 
     def update_labels(self):
         if not self.total_jobs:
             return
         pct = self.done_jobs / self.total_jobs * 100
         self.bar_all["value"] = pct
-        self.overall_text.set(f"{self.done_jobs} / {self.total_jobs} 本 ({pct:.0f}%)")
+        self.overall_text.set(_("{done} / {total} 本 ({pct:.0f}%)", done=self.done_jobs,
+                                total=self.total_jobs, pct=pct))
 
     def tick(self):
         if self.proc and self.total_jobs:
@@ -597,24 +633,29 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
             elapsed = time.time() - self.cur_start if self.cur_start else 0
             if self.cur_start:
                 self.bar_one["value"] = min(99, elapsed / est * 100)
-                self.current_text.set(f"{fmt_mmss(elapsed)} / 約{fmt_mmss(est)}")
+                self.current_text.set(_("{elapsed} / 約{est}", elapsed=fmt_mmss(elapsed),
+                                                  est=fmt_mmss(est)))
             remain_jobs = max(0, self.total_jobs - self.done_jobs)
             remain = est * remain_jobs - elapsed
             if getattr(self, "stop_after_on", False):
                 left = max(0, est - elapsed) if self.cur_start else est
                 finish = datetime.datetime.now() + datetime.timedelta(seconds=left)
-                self.eta_text.set(f"この1本が終わったら停止します　／　停止予定 "
-                                  f"{finish.strftime('%H:%M')} 頃（あと約{fmt_mmss(left)}）")
+                self.eta_text.set(_("この1本が終わったら停止します　／　停止予定 "
+                                    "{time} 頃（あと約{left}）",
+                                    time=finish.strftime("%H:%M"), left=fmt_mmss(left)))
             elif remain_jobs:
                 finish = datetime.datetime.now() + datetime.timedelta(seconds=max(0, remain))
                 if self.durations:
-                    kind = "実測"
+                    self.eta_text.set(_("残り 約{remain}　／　終了予定 {time} 頃　（実測）",
+                                        remain=fmt_mmss(remain), time=finish.strftime("%H:%M")))
                 elif not self.models_warm:
-                    kind = "目安・最初の1本はモデルの読み込みで数分〜20分ほど長くかかります"
+                    self.eta_text.set(_(
+                        "残り 約{remain}　／　終了予定 {time} 頃　"
+                        "（目安・最初の1本はモデルの読み込みで数分〜20分ほど長くかかります）",
+                        remain=fmt_mmss(remain), time=finish.strftime("%H:%M")))
                 else:
-                    kind = "目安"
-                self.eta_text.set(f"残り 約{fmt_mmss(remain)}　／　終了予定 "
-                                  f"{finish.strftime('%H:%M')} 頃　（{kind}）")
+                    self.eta_text.set(_("残り 約{remain}　／　終了予定 {time} 頃　（目安）",
+                                        remain=fmt_mmss(remain), time=finish.strftime("%H:%M")))
         self.root.after(1000, self.tick)
 
     # ---------- ComfyUI ----------
@@ -623,20 +664,25 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
             try:
                 with local_open(R.SERVER + "/system_stats", 3) as r:
                     r.read()
-                text, color = "使えます", "green"
+                text, color, ready = _("使えます"), "green", True
             except Exception:
                 if self.server is not None and self.server.exited():
-                    text, color = "止まっています（アプリを開き直してください）", "red"
+                    text, color, ready = (_("止まっています（アプリを開き直してください）"),
+                                          "red", False)
                 else:
-                    text, color = "起動中…（初回は1分ほどかかります）", "gray"
-            self.msgs.put(("call", lambda: (self.status.set(text),
-                                            self.status_label.configure(foreground=color))))
+                    text, color, ready = (_("起動中…（初回は1分ほどかかります）"),
+                                          "gray", False)
+            def apply():
+                self.server_ready = ready
+                self.status.set(text)
+                self.status_label.configure(foreground=color)
+            self.msgs.put(("call", apply))
         threading.Thread(target=probe, daemon=True).start()
         self.root.after(5000, self.check_server)
 
     def on_close(self):
         if self.proc:
-            if not messagebox.askyesno("確認", "生成中です。中止して終了しますか？"):
+            if not messagebox.askyesno(_("確認"), _("生成中です。中止して終了しますか？")):
                 return
             self.stop_batch()
         self.save_settings()

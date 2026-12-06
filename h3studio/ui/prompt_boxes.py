@@ -2,6 +2,8 @@
 import tkinter as tk
 from tkinter import ttk
 
+from h3studio.scripts.h3s_i18n import _
+from h3studio.ui.fonts import ui_font
 from h3studio.util import PROMPT_NUMBERING
 
 
@@ -59,13 +61,13 @@ class PromptBoxes:
         mid = ttk.Frame(row)
         mid.pack(side="left", fill="x", expand=True)
         t = tk.Text(mid, height=4, wrap="word", undo=True, autoseparators=True, maxundo=-1,
-                    font=("Yu Gothic UI", 10))
+                    font=ui_font(10))
         t.pack(fill="x")
         ttk.Button(btns, text="↑", width=3,
                    command=lambda: self.move(row, -1)).grid(row=0, column=0)
         ttk.Button(btns, text="↓", width=3,
                    command=lambda: self.move(row, 1)).grid(row=0, column=1)
-        ttk.Button(btns, text="✕ 削除", width=7,
+        ttk.Button(btns, text=_("✕ 削除"), width=-7,
                    command=lambda: self.remove(row)).grid(row=1, column=0, columnspan=2,
                                                           sticky="ew")
         if text:

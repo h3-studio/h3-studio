@@ -155,3 +155,10 @@ def test_job_failure_does_not_stop_startup(tmp_path, monkeypatch):
     finally:
         srv.stop()
     assert "ジョブオブジェクトに入れられませんでした" in open(log, encoding="utf-8").read()
+
+
+def test_child_env_passes_language(tmp_path):
+    from h3studio.scripts import h3s_i18n as I
+    I.set_language("ko")
+    env = child_env(Home(str(tmp_path)), "http://127.0.0.1:1")
+    assert env["H3S_LANG"] == "ko"

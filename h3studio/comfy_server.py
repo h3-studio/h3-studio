@@ -6,6 +6,9 @@ import subprocess
 import time
 import urllib.request
 
+from h3studio import APP_NAME
+from h3studio.scripts.h3s_i18n import _, current_language
+
 COMFY_ARGS = ["--windows-standalone-build", "--disable-auto-launch",
               "--fast", "fp16_accumulation", "--async-offload"]
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -43,9 +46,10 @@ def kill_tree(proc, wait=15):
 
 
 def child_env(home, server_url):
-    """生成処理（batch_i2v.py・join_videos.py）に、接続先と道具の場所を伝える。"""
+    """生成処理（batch_i2v.py・join_videos.py）に、接続先・道具の場所・画面の言語を伝える。"""
     return dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1",
-                H3S_SERVER=server_url, H3S_COMFY_DIR=home.comfy_dir, H3S_FFBIN=home.ffbin)
+                H3S_SERVER=server_url, H3S_COMFY_DIR=home.comfy_dir, H3S_FFBIN=home.ffbin,
+                H3S_LANG=current_language())
 
 
 # ---------- アプリが落ちても ComfyUI を残さない（Windows のジョブオブジェクト） ----------
@@ -103,7 +107,7 @@ def _kernel32():
 
 def _fail(k, what):
     err = ctypes.get_last_error()
-    return OSError(err, f"{what} に失敗しました（{ctypes.FormatError(err).strip()}）")
+    return OSError(err, _("{what} に失敗しました（{err}）", what=what, err=ctypes.FormatError(err).strip()))
 
 
 def kill_on_close_job(pid):
@@ -185,12 +189,12 @@ class ComfyServer:
         try:
             self.job = kill_on_close_job(self.proc.pid)
         except OSError as e:        # 入れられなくても起動は続ける（普段の終了処理で止まる）
-            self._note(f"ジョブオブジェクトに入れられませんでした: {e}")
+            self._note(_("ジョブオブジェクトに入れられませんでした: {e}", e=e))
 
     def _note(self, text):
         if self._log:
             try:
-                self._log.write(f"[H3 動画スタジオ] {text}\n")
+                self._log.write(f"[{_(APP_NAME)}] {text}\n")
                 self._log.flush()
             except (OSError, ValueError):
                 pass

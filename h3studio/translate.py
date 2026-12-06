@@ -1,4 +1,4 @@
-"""日本語のプロンプトを英語にする（インターネットの無料翻訳を使う）。
+"""英語以外のプロンプトを英語にする（インターネットの無料翻訳を使う）。
 
 tkinter にも h3studio の他の部品にも依存しない。通信は fetch で差し替えられる。
 """
@@ -8,12 +8,32 @@ import re
 import urllib.parse
 import urllib.request
 
-HAS_JA = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")      # ひらがな・カタカナ・漢字
+from h3studio.scripts.h3s_i18n import _
+
+HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
+KANA = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f]")
+HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 CACHE_MAX = 500                                            # 覚えておく訳の最大件数
 
 
 class TranslateError(Exception):
     """どの窓口でも訳せなかった。"""
+
+
+def needs_translation(text):
+    """英語以外の文字（かな・漢字・ハングル・アクセント付きの文字など）を含むか。記号は数えない。"""
+    return any(ch.isalpha() and ord(ch) > 127 for ch in text)
+
+
+def detect_source(line):
+    """行の元の言語。ハングル→ko、かな→ja、漢字だけ→zh-CN、それ以外→auto。"""
+    if HANGUL.search(line):
+        return "ko"
+    if KANA.search(line):
+        return "ja"
+    if HAN.search(line):
+        return "zh-CN"
+    return "auto"
 
 
 def fetch_json(url, timeout=20):
@@ -27,12 +47,12 @@ def one_line(text):
     return " ".join(text.split())
 
 
-def translate_line(line, source="ja", target="en", fetch=fetch_json):
+def translate_line(line, source="auto", target="en", fetch=fetch_json, fallback_source=None):
     """1行を訳して1行で返す。窓口が混んでいるときのために3通り用意して順に試す。"""
-    return one_line(_translate_line(line, source, target, fetch))
+    return one_line(_translate_line(line, source, target, fetch, fallback_source))
 
 
-def _translate_line(line, source, target, fetch):
+def _translate_line(line, source, target, fetch, fallback_source=None):
     q = urllib.parse.quote(line)
     errors = []
 
@@ -59,22 +79,25 @@ def _translate_line(line, source, target, fetch):
 
     # (3) それでも駄目なときの予備（別サービス）
     try:
-        sl = "ja" if source == "auto" else source
+        sl = source if source != "auto" else fallback_source
+        if not sl or sl == "en":
+            raise ValueError(_("元の言語が分かりません"))
         d = fetch("https://api.mymemory.translated.net/get"
                   f"?q={q}&langpair={sl}|{target}")
         got = (d.get("responseData") or {}).get("translatedText")
         status = str(d.get("responseStatus", ""))
         # 回数制限などのときは、200 以外か「MYMEMORY WARNING」で始まる文が訳の代わりに返る
         if status != "200":
-            errors.append(f"mymemory: 状態 {status or '不明'} {d.get('responseDetails', '')}".strip())
+            errors.append(("mymemory: " + _("状態 {status} {detail}", status=status or _("不明"),
+                                          detail=d.get("responseDetails", ""))).strip())
         elif not got or got.lstrip().upper().startswith("MYMEMORY WARNING"):
-            errors.append(f"mymemory: {(got or '訳がありません')[:80]}")
+            errors.append("mymemory: " + (got or _("訳がありません"))[:80])
         else:
             return got
     except Exception as e:
         errors.append(f"mymemory: {e}")
 
-    raise TranslateError(" / ".join(errors) or "翻訳できませんでした")
+    raise TranslateError(" / ".join(errors) or _("翻訳できませんでした"))
 
 
 def _load_cache(path):
@@ -99,25 +122,26 @@ def _save_cache(path, cache):
 
 
 def cached_english(text, cache_path=None):
-    """通信せず、覚えてある英語だけを返す。日本語を含まなければ text 自身、覚えが無ければ None。"""
-    if not HAS_JA.search(text):
+    """通信せず、覚えてある英語だけを返す。英語以外を含まなければ text 自身、覚えが無ければ None。"""
+    if not needs_translation(text):
         return text
     if not cache_path:
         return None
     return _load_cache(cache_path).get(text)
 
 
-def to_english(text, cache_path=None, fetch=fetch_json):
-    """日本語を含む文を英語にする。含まなければそのまま返し、通信もしない。
+def to_english(text, cache_path=None, fetch=fetch_json, fallback_source=None):
+    """英語以外を含む文を英語にする。含まなければそのまま返し、通信もしない。
 
-    1行ずつ訳して行の対応を崩さない（空行は空のまま）。
+    1行ずつ元の言語を見て訳し、行の対応を崩さない（空行・英語の行はそのまま）。
     """
-    if not HAS_JA.search(text):
+    if not needs_translation(text):
         return text
     cache = _load_cache(cache_path) if cache_path else {}
     if text in cache:
         return cache[text]
-    out = [translate_line(line, "ja", "en", fetch) if line.strip() else ""
+    out = [translate_line(line, detect_source(line), "en", fetch, fallback_source)
+           if line.strip() and needs_translation(line) else line
            for line in text.splitlines()]
     result = "\n".join(out)
     if cache_path:

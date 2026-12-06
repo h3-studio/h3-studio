@@ -51,4 +51,9 @@ def test_pointer_next_to_exe_wins(monkeypatch, tmp_path):
 def test_suggest_home_uses_most_free_drive(monkeypatch):
     monkeypatch.setattr(paths, "fixed_drives", lambda: ["C:\\", "D:\\"])
     monkeypatch.setattr(paths, "_free_bytes", lambda d: {"C:\\": 10, "D:\\": 99}[d])
-    assert paths.suggest_home() == "D:\\H3動画スタジオ"
+    assert paths.suggest_home() == "D:\\H3VideoStudio"
+
+
+def test_lang_path_is_next_to_home_pointer(monkeypatch, tmp_path):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert paths.lang_path() == str(tmp_path / "H3動画スタジオ" / "lang.txt")

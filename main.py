@@ -10,23 +10,56 @@ from tkinter import messagebox, ttk
 
 from h3studio import APP_NAME, installer, runtime
 from h3studio.comfy_server import ComfyServer
-from h3studio.paths import Home, find_home
+from h3studio.paths import Home, find_home, lang_path
+from h3studio.scripts import h3s_i18n as I
+from h3studio.scripts.h3s_i18n import _
+from h3studio.ui.fonts import apply_fonts
 
 _mutexes = []
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def acquire_single_instance(name="H3VideoStudio_single_instance"):
-    """2つ目を開くと ComfyUI が2つ動いてメモリが足りなくなるので、1つだけにする。"""
+RESTART_FLAG = "--restarted"
+
+
+def acquire_single_instance(name="H3VideoStudio_single_instance", wait=0.0, poll=0.5):
+    """2つ目を開くと ComfyUI が2つ動いてメモリが足りなくなるので、1つだけにする。
+    wait 秒までは、前のアプリが閉じるのを待つ（言語を変えて開き直すとき）。"""
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
     kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
-    ctypes.set_last_error(0)
-    h = kernel32.CreateMutexW(None, False, name)
-    if ctypes.get_last_error() == 183:                    # ERROR_ALREADY_EXISTS
-        return False
-    _mutexes.append(h)
-    return True
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    deadline = time.time() + wait
+    while True:
+        ctypes.set_last_error(0)
+        h = kernel32.CreateMutexW(None, False, name)
+        if ctypes.get_last_error() != 183:                # ERROR_ALREADY_EXISTS でなければ取れた
+            _mutexes.append(h)
+            return True
+        kernel32.CloseHandle(h)
+        if time.time() >= deadline:
+            return False
+        time.sleep(poll)
+
+
+def relaunch_command():
+    if getattr(sys, "frozen", False):
+        return [sys.executable, RESTART_FLAG]
+    return [sys.executable, os.path.abspath(__file__), RESTART_FLAG]
+
+
+def relaunch(popen=subprocess.Popen):
+    """同じアプリをもう一度起動する。PyInstaller の EXE は、自分の展開先を使い回さず作り直させる。"""
+    env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+    popen(relaunch_command(), env=env, close_fds=True)
+
+
+def after_close(app, relaunch_fn=relaunch):
+    """画面を閉じたあと、言語を変えるための開き直しが頼まれていれば起動する。"""
+    if app is not None and getattr(app, "restart_requested", False):
+        relaunch_fn()
+        return True
+    return False
 
 
 def decide(home_dir):
@@ -69,9 +102,11 @@ def _log_startup_error(home, text):
 
 
 def main(argv=None):
-    if not acquire_single_instance():
+    argv = sys.argv[1:] if argv is None else argv
+    I.set_language(I.choose_language(lang_path()))
+    if not acquire_single_instance(wait=60.0 if RESTART_FLAG in argv else 0.0):
         tk.Tk().withdraw()
-        messagebox.showinfo(APP_NAME, f"{APP_NAME} はもう開いています。")
+        messagebox.showinfo(_(APP_NAME), _("{app} はもう開いています。", app=_(APP_NAME)))
         return 0
     home_dir = find_home()
     if decide(home_dir) == "setup":
@@ -85,13 +120,14 @@ def main(argv=None):
     app = None
     code = 0
     try:
-        home.ensure_dirs()                    # フォルダやスクリプトの失敗も、日本語の画面で知らせる
+        home.ensure_dirs()                    # フォルダやスクリプトの失敗も、画面で知らせる
         installer.deploy_scripts(home)
         server = ComfyServer(home, log_path=os.path.join(home.logs, "comfyui.log"))
         server.start()
         runtime.configure(home, server.url)
         from h3studio.ui.app import App
         root = tk.Tk()
+        apply_fonts(root)
         try:
             ttk.Style().theme_use("vista")
         except tk.TclError:
@@ -103,15 +139,20 @@ def main(argv=None):
         code = 1
         try:
             messagebox.showerror(
-                APP_NAME,
-                f"ComfyUI を起動できませんでした。\n\n{e}\n\n"
-                f"詳しくは {home.logs} のログを見てください。"
-                "もう一度うまくいかないときは、準備をやり直してください。")
+                _(APP_NAME),
+                _("ComfyUI を起動できませんでした。\n\n{e}\n\n"
+                  "詳しくは {logs} のログを見てください。"
+                  "もう一度うまくいかないときは、準備をやり直してください。",
+                  e=e, logs=home.logs))
         except Exception:
             pass
     finally:
         if server is not None:
             shutdown(app, server)
+            try:
+                after_close(app)
+            except Exception:
+                _log_startup_error(home, traceback.format_exc())
     return code
 
 

@@ -1,6 +1,7 @@
 import csv
 import glob
 import os
+import re
 import subprocess
 import sys
 
@@ -37,10 +38,13 @@ def test_two_prompts_then_again_with_new_numbers(tmp_path):
         r, out = run(tmp_path, comfy, folder)
         assert r.returncode == 0, r.stdout + r.stderr
         assert "作る動画 2 本" in r.stdout
+        assert "[TOTAL] 2" in r.stdout
+        assert r.stdout.count("[ACTIVE] a.png") == 2
+        assert len([ln for ln in r.stdout.splitlines() if ln.startswith("[DONE] ")]) == 2
         assert len(glob.glob(str(out / "*.mp4"))) == 2
         rows = list(csv.reader(open(out / "batch_log.csv", encoding="utf-8-sig")))
-        assert len(rows[0]) == 13 and rows[0][-1] == "末尾に足した文"
-        assert [x[6] for x in rows[1:]] == ["成功", "成功"]
+        assert len(rows[0]) == 13 and rows[0][-1] == "suffix"
+        assert [x[6] for x in rows[1:]] == ["ok", "ok"]
         assert "Negative" not in comfy.prompts[0]["104"]["inputs"]["prompt"]
 
         # 出来ていても飛ばさず、もう一度作る（上書きせず番号を進める）
@@ -107,7 +111,7 @@ def test_new_output_or_image_folder_makes_again(tmp_path):
         assert "完了 1 本 / スキップ 0 本" in go(folder, "20261124")   # 日付フォルダが変わった
         assert "完了 1 本 / スキップ 0 本" in go(other, "20261124")    # 画像フォルダが変わった
     rows = list(csv.reader(open(base / "20261124" / "batch_log.csv", encoding="utf-8-sig")))
-    assert rows[0][11] == "画像フォルダ"
+    assert rows[0][11] == "image_folder"
     assert rows[1][11] == str(folder) and rows[2][11] == str(other)
 
 
@@ -121,5 +125,44 @@ def test_suffix_is_added_to_every_prompt(tmp_path):
                      "A windy hill.\nFull body shot, fixed camera."]
     assert "Negative" not in texts[0]
     rows = list(csv.reader(open(out / "batch_log.csv", encoding="utf-8-sig")))
-    assert rows[0][-1] == "末尾に足した文"
+    assert rows[0][-1] == "suffix"
     assert rows[1][3] == "A calm lake." and rows[1][12] == "Full body shot, fixed camera."
+
+
+def test_log_is_english_and_old_japanese_log_still_counts(tmp_path):
+    folder = make_folder(tmp_path, ["A calm lake."])
+    with FakeComfy(str(tmp_path / "comfy" / "ComfyUI")) as comfy:
+        r, out = run(tmp_path, comfy, folder)
+        assert r.returncode == 0, r.stdout + r.stderr
+        rows = list(csv.reader(open(out / "batch_log.csv", encoding="utf-8-sig")))
+        assert rows[0][6] == "result" and rows[1][6] == "ok" and rows[1][10] == "image"
+        # 昔の日本語の記録に書き換えても「作成済み」と分かる
+        rows[0] = ["日時", "画像", "プロンプト番号", "プロンプト", "seed", "プロンプト元", "結果",
+                   "所要秒", "出力/エラー", "案", "元の画像", "画像フォルダ", "末尾に足した文"]
+        rows[1][6], rows[1][10] = "成功", "画像"
+        with open(out / "batch_log.csv", "w", newline="", encoding="utf-8-sig") as f:
+            csv.writer(f).writerows(rows)
+        sys.path.insert(0, os.path.dirname(SCRIPT))
+        try:
+            import batch_i2v as B
+        finally:
+            sys.path.remove(os.path.dirname(SCRIPT))
+        assert len(B.load_done([str(out)], str(folder))) == 1
+
+
+def test_english_output_when_h3s_lang_is_en(tmp_path):
+    folder = tmp_path / "images"                    # 場所の名前に日本語を入れない
+    folder.mkdir()
+    Image.new("RGB", (64, 48), "blue").save(folder / "a.png")
+    (folder / "prompts.txt").write_text("A calm lake.", encoding="utf-8")
+    with FakeComfy(str(tmp_path / "comfy" / "ComfyUI")) as comfy:
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", H3S_LANG="en",
+                   H3S_SERVER=comfy.url, H3S_COMFY_DIR=comfy.comfy_dir,
+                   H3S_FFBIN=str(tmp_path / "noffmpeg"))
+        r = subprocess.run([sys.executable, "-u", SCRIPT, str(folder),
+                            "--outdir", str(tmp_path / "out")],
+                           capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "[TOTAL] 1" in r.stdout
+    jp = re.compile(r"[぀-ヿ一-鿿]")
+    assert [ln for ln in r.stdout.splitlines() if jp.search(ln)] == []

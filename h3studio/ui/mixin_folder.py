@@ -16,7 +16,10 @@ except Exception:  # Pillow が無い環境では一覧だけ出す
     HAS_PIL = False
 
 from h3studio import runtime as R
+from h3studio.scripts import h3s_names as NM
+from h3studio.scripts.h3s_i18n import _
 from h3studio.ui.constants import *  # noqa: F401,F403
+from h3studio.ui.fonts import ui_font
 from h3studio.util import first_number, fmt_mmss, frame_count, natural_key
 
 
@@ -29,14 +32,14 @@ class FolderMixin:
         （ダイアログ右上の表示切り替えで「特大アイコン」にすると大きく出る）
         """
         f = filedialog.askopenfilename(
-            title="使いたいフォルダの画像を1枚選んでください（そのフォルダが対象になります）",
+            title=_("使いたいフォルダの画像を1枚選んでください（そのフォルダが対象になります）"),
             initialdir=self.folder.get() or os.path.expanduser("~"),
-            filetypes=[("画像", "*.png *.jpg *.jpeg *.webp *.bmp"), ("すべて", "*.*")])
+            filetypes=[(_("画像"), "*.png *.jpg *.jpeg *.webp *.bmp"), (_("すべて"), "*.*")])
         if f:
             self.set_folder(os.path.dirname(f))
 
     def pick_folder(self):
-        d = filedialog.askdirectory(title="画像の入ったフォルダを選んでください",
+        d = filedialog.askdirectory(title=_("画像の入ったフォルダを選んでください"),
                                     initialdir=self.folder.get() or os.path.expanduser("~"))
         if d:
             self.set_folder(d)
@@ -47,16 +50,17 @@ class FolderMixin:
 
     # ---------- クリップボードからの貼り付け ----------
     def unique_path(self, folder, ext):
-        """貼り付け_001.png のように通し番号を振る（拡張子が違っても番号は続ける）。"""
+        """pasted_001.png のように通し番号を振る（昔の 貼り付け_ の番号と拡張子違いも数えて続ける）。"""
         used = set()
+        heads = "|".join(re.escape(p) for p in NM.PASTE_PREFIXES)
         for f in os.listdir(folder):
-            m = re.match(r"貼り付け_(\d+)\.", f)
+            m = re.match(rf"(?:{heads})(\d+)\.", f)
             if m:
                 used.add(int(m.group(1)))
         n = 1
-        while n in used or os.path.exists(os.path.join(folder, f"貼り付け_{n:03d}{ext}")):
+        while n in used or os.path.exists(os.path.join(folder, f"{NM.PASTE_PREFIX}{n:03d}{ext}")):
             n += 1
-        return os.path.join(folder, f"貼り付け_{n:03d}{ext}")
+        return os.path.join(folder, f"{NM.PASTE_PREFIX}{n:03d}{ext}")
 
     def paste_destination(self):
         """貼り付け先のフォルダを決める。"""
@@ -65,11 +69,11 @@ class FolderMixin:
             if os.path.normpath(cur).lower().startswith(os.path.normpath(R.PASTE_ROOT).lower()):
                 return cur          # もともと貼り付け用のフォルダなら、そのまま足す
             ans = messagebox.askyesnocancel(
-                "貼り付け先",
-                f"今のフォルダに画像を追加しますか？\n\n{cur}\n\n"
-                "「はい」　… 今のフォルダに追加する\n"
-                "「いいえ」… 新しいフォルダを作ってそこに入れる\n"
-                "「キャンセル」… やめる")
+                _("貼り付け先"),
+                _("今のフォルダに画像を追加しますか？\n\n{path}\n\n"
+                  "「はい」　… 今のフォルダに追加する\n"
+                  "「いいえ」… 新しいフォルダを作ってそこに入れる\n"
+                  "「キャンセル」… やめる", path=cur))
             if ans is None:
                 return None
             if ans:
@@ -81,23 +85,23 @@ class FolderMixin:
     def paste_images(self):
         """クリップボードの画像（またはコピーした画像ファイル）を取り込む。"""
         if not HAS_PIL:
-            messagebox.showwarning("確認", "貼り付けには Pillow が必要です。")
+            messagebox.showwarning(_("確認"), _("貼り付けには Pillow が必要です。"))
             return
         if self.proc:
-            messagebox.showinfo("実行中です", "生成中は画像を追加できません。\n"
-                                              "「中止」で止めてから貼り付けてください。")
+            messagebox.showinfo(_("実行中です"), _("生成中は画像を追加できません。\n"
+                                                  "「中止」で止めてから貼り付けてください。"))
             return
         try:
             data = ImageGrab.grabclipboard()
         except Exception as e:
-            messagebox.showerror("エラー", f"クリップボードを読めませんでした:\n{e}")
+            messagebox.showerror(_("エラー"), _("クリップボードを読めませんでした:\n{e}", e=e))
             return
         if data is None:
-            messagebox.showinfo("画像がありません",
-                                "クリップボードに画像がありません。\n\n"
-                                "画像をコピー（Ctrl+C）してから押してください。\n"
-                                "エクスプローラーで画像ファイルを選んでコピーしたものや、\n"
-                                "画面の切り取り（Win+Shift+S）も貼り付けられます。")
+            messagebox.showinfo(_("画像がありません"),
+                                _("クリップボードに画像がありません。\n\n"
+                                  "画像をコピー（Ctrl+C）してから押してください。\n"
+                                  "エクスプローラーで画像ファイルを選んでコピーしたものや、\n"
+                                  "画面の切り取り（Win+Shift+S）も貼り付けられます。"))
             return
 
         dest = self.paste_destination()
@@ -117,20 +121,20 @@ class FolderMixin:
                 data.convert("RGB").save(dst)
                 saved.append(os.path.basename(dst))
         except Exception as e:
-            messagebox.showerror("エラー", f"保存できませんでした:\n{e}")
+            messagebox.showerror(_("エラー"), _("保存できませんでした:\n{e}", e=e))
             return
 
         if not saved:
-            messagebox.showinfo("画像がありません",
-                                "コピーされていたものに画像が含まれていませんでした。")
+            messagebox.showinfo(_("画像がありません"),
+                                _("コピーされていたものに画像が含まれていませんでした。"))
             return
 
         self.set_folder(dest)
-        self.write(f"{len(saved)} 枚を貼り付けました → {dest}")
+        self.write(_("{n} 枚を貼り付けました → {dest}", n=len(saved), dest=dest))
         for n in saved[:5]:
             self.write(f"    {n}")
         if len(saved) > 5:
-            self.write(f"    ほか {len(saved) - 5} 枚")
+            self.write("    " + _("ほか {n} 枚", n=len(saved) - 5))
 
     def on_ctrl_v(self, event):
         """文字入力欄にいるときは、ふつうの文字の貼り付けを邪魔しない。"""
@@ -174,12 +178,12 @@ class FolderMixin:
         try:
             if off:
                 with open(self.skip_path(), "w", encoding="utf-8") as f:
-                    f.write("# このファイルに書かれた画像は動画にしません\n")
+                    f.write("# Images listed in this file are not made into videos\n")
                     f.write("\n".join(sorted(off, key=natural_key)) + "\n")
             elif os.path.isfile(self.skip_path()):
                 os.remove(self.skip_path())
         except Exception as e:
-            self.write(f"skip.txt を書けませんでした: {e}")
+            self.write(_("skip.txt を書けませんでした: {e}", e=e))
         self.update_count()
 
     def update_count(self):
@@ -188,14 +192,13 @@ class FolderMixin:
             return
         total = len(self.ordered_names)
         off = sum(1 for v in self.use_vars.values() if not v.get())
-        note = f"画像 {total} 枚"
+        note = _("画像 {total} 枚", total=total)
         if self.use_vars:
-            note += f" → 使うのは {len(self.use_vars) - off} 枚"
+            note += " " + _("→ 使うのは {n} 枚", n=len(self.use_vars) - off)
             if off:
-                note += f"（{off} 枚を除外）"
+                note += _("（{off} 枚を除外）", off=off)
         if total > MAX_THUMBS:
-            note += f" ※プレビューは先頭 {MAX_THUMBS} 枚"
-        note += "　※ ダブルクリックで拡大"
+            note += " " + _("※プレビューは先頭 {max} 枚", max=MAX_THUMBS)
         self.count_label.configure(text=note)
         self.update_plan()
 
@@ -219,11 +222,15 @@ class FolderMixin:
         sets = self.sets_count()
         cb.configure(values=[str(n_prompts * int(k)) for k in COUNT_CHOICES])
         self.total.set(str(n_prompts * sets))
-        if n_prompts > 1:
-            how = f"本作る（{n_prompts}本×{sets}組"
-            how += "。組ごとにseedを変えるので、良いものを選べます）" if sets > 1 else "）"
+        if n_prompts > 1 and sets > 1:
+            how = _("本作る（{n}本×{sets}組。組ごとにseedを変えるので、良いものを選べます）",
+                    n=n_prompts, sets=sets)
+        elif n_prompts > 1:
+            how = _("本作る（{n}本×{sets}組）", n=n_prompts, sets=sets)
+        elif sets > 1:
+            how = _("本作る（seedを変えて作るので、良いものを選べます）")
         else:
-            how = "本作る（seedを変えて作るので、良いものを選べます）" if sets > 1 else "本作る"
+            how = _("本作る")
         self.count_note.configure(text=how)
 
     def on_total(self):
@@ -244,7 +251,8 @@ class FolderMixin:
             self.refresh_total_choices()
             imgs = sum(1 for v in self.use_vars.values() if v.get())
             per = (len(self.current_prompts()) or 1) * self.sets_count()
-            note.configure(text=(f"予定 {imgs * per}本（画像{imgs}枚 × {per}本）") if imgs else "")
+            note.configure(text=_("予定 {total}本（画像{imgs}枚 × {per}本）", total=imgs * per,
+                                  imgs=imgs, per=per) if imgs else "")
         except Exception:
             pass
 
@@ -267,10 +275,10 @@ class FolderMixin:
             checked = [n for n in names if self.use_vars[n].get()]
             if not checked:
                 messagebox.showinfo(
-                    "基準がありません",
-                    "基準にしたい画像のチェックを入れてから押してください。\n\n"
-                    "「これ以降使う」… その画像から後ろだけを使う\n"
-                    "「これ以前使う」… その画像から前だけを使う")
+                    _("基準がありません"),
+                    _("基準にしたい画像のチェックを入れてから押してください。\n\n"
+                      "「これ以降使う」… その画像から後ろだけを使う\n"
+                      "「これ以前使う」… その画像から前だけを使う"))
                 return
             anchor = checked[0] if direction == "after" else checked[-1]
         i = names.index(anchor)
@@ -278,8 +286,12 @@ class FolderMixin:
             self.use_vars[n].set(k >= i if direction == "after" else k <= i)
         self.write_skip()
         used = sum(1 for v in self.use_vars.values() if v.get())
-        word = "以降" if direction == "after" else "以前"
-        self.write(f"{i + 1}番目「{anchor}」{word}の {used} 枚を使います。")
+        if direction == "after":
+            self.write(_("{no}番目「{name}」以降の {used} 枚を使います。",
+                         no=i + 1, name=anchor, used=used))
+        else:
+            self.write(_("{no}番目「{name}」以前の {used} 枚を使います。",
+                         no=i + 1, name=anchor, used=used))
 
     def load_thumbs(self):
         """選んだフォルダの画像を、処理される順番どおりに並べて表示する。"""
@@ -307,11 +319,11 @@ class FolderMixin:
             return
         names = self.list_images(d)
         if not names:
-            ttk.Label(self.thumb_frame, text="このフォルダに画像はありません",
+            ttk.Label(self.thumb_frame, text=_("このフォルダに画像はありません"),
                       foreground="gray").pack(padx=12, pady=50)
             return
         if not HAS_PIL:
-            ttk.Label(self.thumb_frame, text="プレビューの表示には Pillow が必要です",
+            ttk.Label(self.thumb_frame, text=_("プレビューの表示には Pillow が必要です"),
                       foreground="gray").pack(padx=12, pady=50)
             return
         threading.Thread(target=self.thumb_worker,
@@ -322,7 +334,7 @@ class FolderMixin:
         if self.show_thumbs.get():
             self.thumb_strip.pack(fill="x", padx=8, pady=(2, 8))
             self.load_thumbs()
-            self.write("サムネイルを表示します")
+            self.write(_("サムネイルを表示します"))
         else:
             self.thumb_token += 1            # 読み込み途中なら止める
             for w in self.thumb_frame.winfo_children():
@@ -331,7 +343,7 @@ class FolderMixin:
             self.thumb_cells.clear()
             self.rating_labels.clear()
             self.thumb_strip.pack_forget()
-            self.write("サムネイルを隠しました（画像のチェックは今のまま有効です）")
+            self.write(_("サムネイルを隠しました（画像のチェックは今のまま有効です）"))
         self.save_settings()
 
     def thumb_worker(self, folder, names, token):
@@ -362,7 +374,7 @@ class FolderMixin:
                              activebackground=BG_IDLE, anchor="w", padx=0, bd=0,
                              command=lambda n=name: self.on_check(n))
         chk.pack(fill="x")
-        rl = tk.Label(cell, text="", bg=BG_IDLE, font=("", 9, "bold"), anchor="w")
+        rl = tk.Label(cell, text="", bg=BG_IDLE, font=ui_font(9, bold=True), anchor="w")
         rl.pack(fill="x")
         self.rating_labels[name] = rl
         self.update_rating_label(name)
@@ -388,7 +400,7 @@ class FolderMixin:
         if not os.path.isdir(out):
             return
         names = {n.lower(): n for n in self.list_images(folder)}
-        log = os.path.join(out, "batch_log.csv")
+        log = os.path.join(out, NM.LOG_NAME)
         if os.path.isfile(log):
             try:
                 with open(log, encoding="utf-8-sig") as f:
@@ -397,7 +409,7 @@ class FolderMixin:
                 rows = []
             here = os.path.normcase(os.path.normpath(folder))
             for r in rows:
-                if len(r) < 9 or r[6] != "成功" or r[1].lower() not in names:
+                if len(r) < 9 or not NM.is_ok(r[6]) or r[1].lower() not in names:
                     continue
                 if len(r) > 11 and r[11] and os.path.normcase(os.path.normpath(r[11])) != here:
                     continue          # 別の画像フォルダから作ったもの
@@ -464,10 +476,11 @@ class FolderMixin:
         n = getattr(self, "video_counts", {}).get(name, 0)
         rest = max(0, n - g - b)
         if not g and not b:
-            rl.configure(text=f"未評価 {n}本" if n else "", fg="#9e9e9e")
+            rl.configure(text=_("未評価 {n}本", n=n) if n else "", fg="#9e9e9e")
             return
         color = "#2e7d32" if g > b else "#c62828" if b > g else "#616161"
-        rl.configure(text=f"○{g}  ×{b}" + (f"  未{rest}" if rest else ""), fg=color)
+        rl.configure(text=(_("○{g}  ×{b}  未{rest}", g=g, b=b, rest=rest) if rest
+                           else _("○{g}  ×{b}", g=g, b=b)), fg=color)
 
     def refresh_thumb_ratings(self):
         """評価を付けたあと、メイン画面のサムネイルにすぐ反映する。"""

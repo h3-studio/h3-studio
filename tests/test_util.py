@@ -4,7 +4,7 @@ from h3studio.util import first_number, fmt_mmss, frame_count, natural_key, PROM
 
 def test_app_name():
     assert APP_NAME == "H3 動画スタジオ"
-    assert VERSION == "0.1.0"
+    assert VERSION == "1.1.0"
 
 
 def test_frame_count_snaps_to_17k_plus_5():
@@ -30,3 +30,11 @@ def test_fmt_mmss():
 def test_prompt_numbering_strips_list_marks():
     assert PROMPT_NUMBERING.sub("", "1、海辺") == "海辺"
     assert PROMPT_NUMBERING.sub("", "- 山") == "山"
+
+
+def test_fmt_mmss_in_english():
+    from h3studio.scripts import h3s_i18n as I
+    I.set_language("en")
+    assert fmt_mmss(3725) == "1h 2m"
+    assert fmt_mmss(125) == "2m 05s"
+    assert fmt_mmss(9) == "9s"

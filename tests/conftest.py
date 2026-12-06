@@ -54,3 +54,13 @@ def _tk_init_retry():
     tkinter.Tk.__init__ = init_with_retry
     yield
     tkinter.Tk.__init__ = original
+
+
+@pytest.fixture(autouse=True)
+def _language_ja(tmp_path_factory, monkeypatch):
+    from h3studio.scripts import h3s_i18n
+    monkeypatch.setenv("APPDATA", str(tmp_path_factory.mktemp("appdata")))
+    monkeypatch.delenv("H3S_LANG", raising=False)
+    h3s_i18n.set_language("ja")
+    yield
+    h3s_i18n.set_language("ja")

@@ -141,6 +141,9 @@ def test_deploy_scripts(tmp_path):
     open(h.batch_script, "w").write("old")
     I.deploy_scripts(h)
     assert "H3S_SERVER" in open(h.batch_script, encoding="utf-8").read()
+    assert os.path.isfile(os.path.join(h.scripts, "h3s_i18n.py"))
+    for name in ("en.py", "zh_CN.py", "ko.py"):
+        assert os.path.isfile(os.path.join(h.scripts, "h3s_locales", name))
 
 
 def test_run_install_with_fake_assets(tmp_path, monkeypatch):
@@ -183,15 +186,20 @@ def test_trial_run_with_fake_comfy(tmp_path):
     os.makedirs(os.path.dirname(h.python), exist_ok=True)
     I.deploy_scripts(h)
     lines = []
+    events = []
 
     def popen(cmd, **kw):
         cmd = [sys.executable] + cmd[1:]          # 試験では ComfyUI 付属の Python の代わり
         return subprocess.Popen(cmd, **kw)
 
     with FakeComfy(h.comfy_dir) as comfy:
-        mp4 = I.trial_run(h, comfy.url, lambda k, t: lines.append(t), lambda: False, popen=popen)
+        mp4 = I.trial_run(h, comfy.url, lambda k, t: (events.append((k, t)), lines.append(t)),
+                          lambda: False, popen=popen)
     assert mp4.endswith(".mp4") and os.path.isfile(mp4)
     assert any("完了 1 本" in l for l in lines)
+    shown = [e[1] for e in events if e[0] == "line"]
+    assert not any(ln.startswith(("[TOTAL]", "[DONE]", "[ACTIVE]", "[JOB]", "[WORKING]"))
+                   for ln in shown)
 
 
 def test_trial_stop_is_honoured_while_child_is_silent(tmp_path):
