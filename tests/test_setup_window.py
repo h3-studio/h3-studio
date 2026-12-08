@@ -355,3 +355,44 @@ def test_status_event_updates_only_status_line(root, tmp_path):
     w.handle(("status", "試しの動画を作っています 3秒"))
     assert w.state_text.get() == "試しの動画を作っています 3秒"
     assert w.log_lines == before
+
+
+def _all_labels(w):
+    out = []
+    for c in w.winfo_children():
+        if isinstance(c, ttk.Label):
+            out.append(c)
+        out.extend(_all_labels(c))
+    return out
+
+
+def test_upgrade_shows_explanation_and_skips_place(root, tmp_path, monkeypatch):
+    from h3studio import installer
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    monkeypatch.setattr(installer, "is_upgrade", lambda home: True)
+    monkeypatch.setattr(installer, "download_gb", lambda home: 6.6)
+    monkeypatch.setattr(installer, "need_disk_gb", lambda home: 25)
+    asked = []
+    monkeypatch.setattr(S.messagebox, "askyesno", lambda *a, **k: asked.append(a) or True)
+    seen = []
+    w = S.SetupWindow(root, str(home_dir), check_fn=lambda d: [],
+                      install_fn=lambda home, emit, stop: seen.append(home.root),
+                      trial_fn=lambda home, emit, stop: None)
+    root.update()
+    texts = [c.cget("text") for c in _all_labels(root)]
+    assert any("v1.2 では高速モードが使えるようになりました" in t and "6.6GB" in t and "25GB" in t
+               for t in texts)
+    assert not any(t == "置き場所" for t in texts)
+    assert w.tree.winfo_manager() == "" and w.advice.winfo_manager() == ""   # 空の表を出さない
+    assert str(w.start_btn.cget("state")) == "normal" and w.start_btn.cget("text") == "始める"
+    w.start_btn.invoke()
+    assert spin(root, lambda: w.finished)
+    assert seen == [str(home_dir)] and asked == []          # 置き場所の確認は出さない
+
+
+def test_fresh_install_is_not_upgrade(root, tmp_path):
+    w = S.SetupWindow(root, str(tmp_path / "new"), check_fn=lambda d: [])
+    root.update()
+    assert w.upgrade is False
+    assert w.tree.winfo_manager() == "pack"

@@ -88,6 +88,7 @@ def test_start_batch_command(env):
         spin(root, 0.8)
         cmd, kw = calls[0]
         assert cmd[0] == h.python and cmd[3] == h.batch_script
+        assert cmd[cmd.index("--mode") + 1] == "normal" and "--steps" not in cmd
         for gone in ("--negative", "--notify-email"):
             assert gone not in cmd
         assert kw["env"]["H3S_SERVER"] == "http://127.0.0.1:9"
@@ -464,7 +465,7 @@ def test_old_display_values_in_settings_are_read_as_values(env):
         spin(root, 0.3)
         app.save_settings()
         saved = json.load(open(h.settings, encoding="utf-8"))
-        assert saved["mp"] == "0.6" and saved["steps"] == "12"
+        assert saved["mp"] == "0.6" and "steps" not in saved and saved["mode"] == "normal"
         assert app.mp.get() == "0.6 (きれい)"
     finally:
         root.destroy()
@@ -475,7 +476,8 @@ def test_sort_key_of_labels():
     assert C.sort_key_of("古い順") == "old"
     assert C.sort_key_of("何か") == "new"
     assert C.mp_choices()[2] == "0.4 (標準)"
-    assert C.step_choices() == ["12 (試作)", "15", "20 (標準)", "25"]
+    assert C.mode_choices() == ["ふつう", "高速", "最速"]
+    assert C.mode_of_label("最速") == "fastest" and C.mode_of_label("???") == "normal"
 
 
 def test_start_needs_server_ready_flag(env, monkeypatch):
@@ -649,6 +651,64 @@ def test_folder_and_output_messages_in_other_languages(env, tmp_path, monkeypatc
                                    app.where_note.get(), app.log.get("1.0", "end")]
         assert len(shown) >= 2
         assert [t for t in texts if JP.search(t.replace(str(tmp_path), ""))] == []
+    finally:
+        root.destroy()
+
+
+def test_speed_choice_note_command_and_settings(env):
+    h, appmod, calls, notes = env
+    root, app = make(appmod)
+    try:
+        spin(root, 0.3)
+        assert app.mode.get() == "ふつう" and app.mode_note.cget("text") == ""
+        app.mode.set("高速")
+        app.update_mode_note()
+        assert "写真向けです" in app.mode_note.cget("text")
+        app.server_ready = True
+        app.start_batch()
+        spin(root, 0.8)
+        cmd, kw = calls[0]
+        assert cmd[cmd.index("--mode") + 1] == "fast"
+        app.save_settings()
+        assert json.load(open(h.settings, encoding="utf-8"))["mode"] == "fast"
+    finally:
+        root.destroy()
+    root, app = make(appmod)
+    try:
+        spin(root, 0.3)
+        assert app.mode.get() == "高速" and "写真向けです" in app.mode_note.cget("text")
+    finally:
+        root.destroy()
+
+
+def test_estimate_uses_mode_factor(env):
+    h, appmod, calls, notes = env
+    from h3studio.ui.constants import BASE_SECONDS, FIRST_LOAD_SECONDS
+    root, app = make(appmod)
+    try:
+        spin(root, 0.3)
+        app.mode.set("最速")
+        assert app.estimate_one() == pytest.approx(BASE_SECONDS * 0.15 + FIRST_LOAD_SECONDS)
+    finally:
+        root.destroy()
+
+
+def test_stats_show_mode_or_old_steps(env):
+    h, appmod, calls, notes = env
+    root, app = make(appmod)
+    try:
+        spin(root, 0.3)
+        app.save_ratings({
+            "k1": {"prompt": "A.", "rating": "good", "mp": 0.4, "seconds": 5, "steps": 4,
+                   "mode": "fast", "image": "a.png"},
+            "k2": {"prompt": "B.", "rating": "bad", "mp": 0.4, "seconds": 5, "steps": 20,
+                   "image": "a.png"}})
+        app.open_stats()
+        spin(root, 0.5)
+        vals = [v for w in app.windows.values() if w is not None and w.winfo_exists()
+                for v in _tree_values(w)]
+        assert any("0.4MP / 5秒 / 高速" in v for v in vals)
+        assert any("0.4MP / 5秒 / 20ステップ" in v for v in vals)
     finally:
         root.destroy()
 

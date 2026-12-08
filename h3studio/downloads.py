@@ -29,10 +29,17 @@ class Asset:
 SEVEN_ZIP = Asset("7zr", N_("展開用の道具（7-Zip）"),
                   "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe", "7zr.exe",
                   600064, "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc")
+COMFY_TAG = "v0.46.0"     # 済んだ印にもこの版を書く（違えば版上げ）
 COMFY = Asset("comfyui", N_("ComfyUI 本体"),
-              "https://github.com/comfyanonymous/ComfyUI/releases/download/v0.30.0/"
+              f"https://github.com/Comfy-Org/ComfyUI/releases/download/{COMFY_TAG}/"
               "ComfyUI_windows_portable_nvidia.7z", "ComfyUI_windows_portable_nvidia.7z",
-              2110797220, "f4353d069dd7342e3bef421f07f003cca53ca84168102705cfc83f66449f5ae5")
+              2085169944, "6a5255c7ec01fdc54bdbd8e4507073cf6acda2fbeea74ae1829a50681af5fac6")
+# 高速モード（pi-H3）の部品。ComfyUI 0.45 以上が要る
+PIFLOW_COMMIT = "f259c78d494b16536626617104383ec0d88c0960"
+PIFLOW = Asset("piflow", N_("高速モードの部品（ComfyUI-piFlow）"),
+               f"https://github.com/Lakonik/ComfyUI-piFlow/archive/{PIFLOW_COMMIT}.zip",
+               "ComfyUI-piFlow.zip",
+               10855526, "ae2048aab618b5c84096019aad3a7b5538c5998fd4eb27f58fb085d192e0b947")
 # 版の決まったビルド（中身が入れ替わらない）。zip の中は ffmpeg-8.1.2-essentials_build/bin/ffmpeg.exe など
 FFMPEG = Asset("ffmpeg", N_("動画をまとめる道具（FFmpeg）"),
                "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/"
@@ -52,13 +59,26 @@ MODELS = [
           "minimax_h3_audio_vae_fp32.safetensors",
           605254808, "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48"),
 ]
+PI_COMMIT = "dc5e89e06d898f014f705e6b1108fa5b25f3b396"
+PI = f"https://huggingface.co/Lakonik/pi-H3/resolve/{PI_COMMIT}/"
+ADAPTERS = [
+    Asset("adapter_4step", N_("高速モードのアダプター（4ステップ）"),
+          PI + "pi_h3_1_5_4step_dwd_adapter_int8_convrot.safetensors",
+          "pi_h3_1_5_4step_dwd_adapter_int8_convrot.safetensors",
+          2192176240, "107f17aa1b6e4e228f0fdfd7620090546c6b23fdc6a90d515a33dcfff7b7f3a6"),
+    Asset("adapter_2step", N_("最速モードのアダプター（2ステップ）"),
+          PI + "pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors",
+          "pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors",
+          2192176240, "486ec7a69badeafadc12876c6a45321f83dcbfb55775dd4f222e04657a3a9a5c"),
+]
 MODEL_SUBDIR = {"diffusion": "diffusion_models", "text_encoder": "text_encoders",
-                "video_vae": "vae", "audio_vae": "vae"}
+                "video_vae": "vae", "audio_vae": "vae",
+                "adapter_4step": "loras", "adapter_2step": "loras"}
 FFMPEG_APPROX = FFMPEG.size or 120 * 1024 * 1024    # 大きさの決まっていないときの、進み具合の目安
 
 
 def by_key(key):
-    for a in [SEVEN_ZIP, COMFY, FFMPEG, *MODELS]:
+    for a in [SEVEN_ZIP, COMFY, PIFLOW, FFMPEG, *MODELS, *ADAPTERS]:
         if a.key == key:
             return a
     raise KeyError(key)

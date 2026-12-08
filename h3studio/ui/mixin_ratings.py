@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from h3studio import runtime as R
 from h3studio.scripts.h3s_i18n import _
+from h3studio.scripts import h3s_modes as MODES
 from h3studio.scripts import h3s_names as NM
 from h3studio.ui.constants import *  # noqa: F401,F403
 from h3studio.ui.fonts import ui_font
@@ -56,7 +57,7 @@ class RatingMixin:
             try:
                 st = json.load(open(sp, encoding="utf-8"))
                 meta.update({"mp": st.get("mp"), "seconds": st.get("seconds"),
-                             "steps": st.get("steps")})
+                             "steps": st.get("steps"), "mode": st.get("mode")})
             except Exception:
                 pass
         return meta
@@ -373,6 +374,9 @@ class RatingMixin:
         def setting_key(e):
             if e.get("mp") is None:
                 return None
+            if e.get("mode") in MODES.MODE_LABELS:
+                return _("{mp}MP / {seconds}秒 / {mode}", mp=e.get("mp"), seconds=e.get("seconds"),
+                         mode=_(MODES.MODE_LABELS[e["mode"]]))
             return _("{mp}MP / {seconds}秒 / {steps}ステップ",
                      mp=e.get("mp"), seconds=e.get("seconds"), steps=e.get("steps"))
         make_tab(_("設定別"), _("設定"), tally(setting_key), width=300)

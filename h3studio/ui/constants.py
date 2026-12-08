@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 
+from h3studio.scripts import h3s_modes as MODES
 from h3studio.scripts.h3s_i18n import N_, _
 
 MAX_LIBRARY = 300
@@ -10,8 +11,8 @@ MAX_LIBRARY = 300
 MP_VALUES = ["0.2", "0.3", "0.4", "0.6", "0.8"]
 MP_NOTES = {"0.2": N_("小さめ・速い"), "0.4": N_("標準"), "0.6": N_("きれい")}
 SEC_CHOICES = ["5", "6", "8", "10", "12", "15"]
-STEP_VALUES = ["12", "15", "20", "25"]
-STEP_NOTES = {"12": N_("試作"), "20": N_("標準")}
+MODE_TIME = {"normal": 1.0, "fast": 0.35, "fastest": 0.15}   # ふつうに比べた時間（1本目の見込み）
+MODE_NOTE = N_("写真向けです。絵（イラスト）の画像は写真のように変わることがあります。")
 COUNT_CHOICES = ["1", "2", "3", "4", "5", "6", "8", "10"]
 SORT_KEYS = ["new", "old", "used", "rate", "text"]
 SORT_LABELS = {"new": N_("新しい順"), "old": N_("古い順"), "used": N_("よく使う順"),
@@ -28,8 +29,16 @@ def mp_choices():
     return [choice_label(v, MP_NOTES) for v in MP_VALUES]
 
 
-def step_choices():
-    return [choice_label(v, STEP_NOTES) for v in STEP_VALUES]
+def mode_choices():
+    return [_(MODES.MODE_LABELS[m]) for m in MODES.MODE_VALUES]
+
+
+def mode_of_label(label):
+    """表示名（今の言語）→ "normal" / "fast" / "fastest"。分からなければ normal。"""
+    for m in MODES.MODE_VALUES:
+        if label == _(MODES.MODE_LABELS[m]):
+            return m
+    return "normal"
 
 
 def sort_labels():

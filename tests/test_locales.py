@@ -21,6 +21,8 @@ CHECKED_FILES = [
     "h3studio/scripts/batch_i2v.py",
     "h3studio/scripts/join_videos.py",
     "h3studio/scripts/h3s_names.py",
+    "h3studio/scripts/h3s_modes.py",
+    "h3studio/scripts/prompt_wrap.py",
     "h3studio/__init__.py",
     "main.py",
     "h3studio/ui/setup_window.py",

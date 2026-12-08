@@ -65,7 +65,9 @@ def after_close(app, relaunch_fn=relaunch):
 def decide(home_dir):
     if not home_dir or not os.path.isdir(home_dir):
         return "setup"
-    return "setup" if installer.missing_steps(Home(home_dir)) else "app"
+    home = Home(home_dir)
+    installer.recover_upgrade(home)
+    return "setup" if installer.missing_steps(home) else "app"
 
 
 def kill_tree(proc):

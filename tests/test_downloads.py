@@ -16,7 +16,7 @@ def asset(url, sha=SHA, size=len(DATA)):
 
 
 def test_fixed_assets():
-    assert D.COMFY.size == 2110797220
+    assert D.COMFY.size == 2085169944
     assert D.SEVEN_ZIP.url.endswith("/26.06/7zr.exe")
     assert [a.key for a in D.MODELS] == ["diffusion", "text_encoder", "video_vae", "audio_vae"]
     assert all(len(a.sha256) == 64 for a in D.MODELS + [D.COMFY, D.SEVEN_ZIP, D.FFMPEG])
@@ -164,3 +164,24 @@ def test_disk_full_keeps_part_with_japanese_message(tmp_path, monkeypatch):
     assert str(e.value) == ("ディスクの空きが足りません。空きを増やしてから"
                             "『続きから始める』を押してください。")
     assert os.path.getsize(dest + ".part") == 50_000              # 続きから取れるよう残す
+
+
+def test_v12_assets_are_pinned():
+    from h3studio.scripts import h3s_modes as M
+    assert D.COMFY_TAG == "v0.46.0"
+    assert D.COMFY.url == ("https://github.com/Comfy-Org/ComfyUI/releases/download/v0.46.0/"
+                           "ComfyUI_windows_portable_nvidia.7z")
+    assert (D.COMFY.size, D.COMFY.sha256) == (
+        2085169944, "6a5255c7ec01fdc54bdbd8e4507073cf6acda2fbeea74ae1829a50681af5fac6")
+    assert D.PIFLOW.url.endswith("/archive/f259c78d494b16536626617104383ec0d88c0960.zip")
+    assert (D.PIFLOW.size, D.PIFLOW.sha256) == (
+        10855526, "ae2048aab618b5c84096019aad3a7b5538c5998fd4eb27f58fb085d192e0b947")
+    names = {a.key: a.filename for a in D.ADAPTERS}
+    assert names == {"adapter_4step": M.ADAPTERS["fast"], "adapter_2step": M.ADAPTERS["fastest"]}
+    for a in D.ADAPTERS:
+        assert a.url.startswith("https://huggingface.co/Lakonik/pi-H3/resolve/"
+                                "dc5e89e06d898f014f705e6b1108fa5b25f3b396/")
+        assert a.size == 2192176240 and len(a.sha256) == 64
+        assert D.MODEL_SUBDIR[a.key] == "loras"
+        assert D.by_key(a.key) is a
+    assert D.by_key("piflow") is D.PIFLOW

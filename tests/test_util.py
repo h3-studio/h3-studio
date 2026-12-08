@@ -4,7 +4,7 @@ from h3studio.util import first_number, fmt_mmss, frame_count, natural_key, PROM
 
 def test_app_name():
     assert APP_NAME == "H3 動画スタジオ"
-    assert VERSION == "1.1.0"
+    assert VERSION == "1.2.0"
 
 
 def test_frame_count_snaps_to_17k_plus_5():

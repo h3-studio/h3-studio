@@ -7,8 +7,9 @@ import uuid
 
 
 class FakeComfy:
-    def __init__(self, comfy_dir):
+    def __init__(self, comfy_dir, pi_nodes=True):
         self.comfy_dir = comfy_dir
+        self.pi_nodes = pi_nodes
         self.output = os.path.join(comfy_dir, "output")
         os.makedirs(self.output, exist_ok=True)
         os.makedirs(os.path.join(comfy_dir, "input"), exist_ok=True)
@@ -62,6 +63,11 @@ class FakeComfy:
                     self._json({pid: owner.history[pid]} if pid in owner.history else {})
                 elif self.path == "/queue":
                     self._json({"queue_running": [], "queue_pending": []})
+                elif self.path.startswith("/object_info/"):
+                    from urllib.parse import unquote
+                    name = unquote(self.path[len("/object_info/"):])
+                    pi = name in ("pi-Flow Scheduler", "Load LakonLab Adapter", "DWD Decode")
+                    self._json({name: {}} if (owner.pi_nodes or not pi) else {})
                 else:
                     self._json({"system": {}})
 

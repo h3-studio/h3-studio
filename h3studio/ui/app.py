@@ -18,6 +18,7 @@ from h3studio.notify import notify
 from h3studio.paths import lang_path
 from h3studio.scripts import h3s_i18n as I
 from h3studio.scripts.h3s_i18n import N_, _
+from h3studio.scripts import h3s_modes as MODES
 from h3studio.scripts import h3s_names as NM
 from h3studio.ui.constants import *  # noqa: F401,F403
 from h3studio.ui.fonts import ui_font
@@ -63,7 +64,7 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         self.mp = tk.StringVar(value=choice_label("0.4", MP_NOTES))
         self.server_ready = False
         self.seconds = tk.StringVar(value="5")
-        self.steps = tk.StringVar(value=choice_label("20", STEP_NOTES))
+        self.mode = tk.StringVar(value=_(MODES.MODE_LABELS["normal"]))
         self.silent = tk.BooleanVar(value=False)
         self.vary_seed = tk.BooleanVar(value=False)
         self.chain = tk.BooleanVar(value=False)      # 前の動画の最後の場面から次を作る
@@ -94,6 +95,7 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         self.load_settings()
         self.build_menu()
         self.build()
+        self.update_mode_note()
         self.update_outdir_note()
         self.restore_last_session()
         self.root.after(200, self.pump)
@@ -171,6 +173,12 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
             self.sec_note.configure(text=_("→ 実際は {sec:.1f}秒", sec=n / 24))
         except Exception:
             self.sec_note.configure(text="")
+
+    def mode_key(self):
+        return mode_of_label(self.mode.get())
+
+    def update_mode_note(self):
+        self.mode_note.configure(text=_(MODE_NOTE) if self.mode_key() != "normal" else "")
 
     # ---------- 画面 ----------
     def build(self):
@@ -273,9 +281,13 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         self.sec_note.grid(row=0, column=4, sticky="w", padx=(0, 10))
         cb.bind("<<ComboboxSelected>>", lambda e: self.update_sec_note())
         self.update_sec_note()
-        ttk.Label(g, text=_("品質(ステップ)")).grid(row=0, column=5, sticky="w")
-        ttk.Combobox(g, textvariable=self.steps, values=step_choices(), width=combo_width(step_choices(), 12),
-                     state="readonly").grid(row=0, column=6, padx=(4, 16))
+        ttk.Label(g, text=_("速さ")).grid(row=0, column=5, sticky="w")
+        mcb = ttk.Combobox(g, textvariable=self.mode, values=mode_choices(),
+                           width=combo_width(mode_choices(), 10), state="readonly")
+        mcb.grid(row=0, column=6, padx=(4, 16))
+        mcb.bind("<<ComboboxSelected>>", lambda e: self.update_mode_note())
+        self.mode_note = ttk.Label(g, text="", foreground="gray", wraplength=300, justify="left")
+        self.mode_note.grid(row=1, column=5, columnspan=2, sticky="w")
         ttk.Checkbutton(g, text=_("音声なしで保存"), variable=self.silent).grid(
             row=1, column=1, sticky="w", pady=4)
         ttk.Checkbutton(g, text=_("プロンプトごとに別のseed"), variable=self.vary_seed).grid(
@@ -440,7 +452,8 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
         self.use_suffix.set(d.get("use_suffix", True))
         self.mp.set(choice_label(first_number(str(d.get("mp", "0.4"))), MP_NOTES))
         self.seconds.set(d.get("seconds", self.seconds.get()))
-        self.steps.set(choice_label(first_number(str(d.get("steps", "20"))), STEP_NOTES))
+        mode = d.get("mode")
+        self.mode.set(_(MODES.MODE_LABELS[mode if mode in MODES.MODE_LABELS else "normal"]))
         self.silent.set(d.get("silent", False))
         self.vary_seed.set(d.get("vary_seed", False))
         self.chain.set(d.get("chain", False))
@@ -462,7 +475,7 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
     def save_settings(self):
         try:
             json.dump({"folder": self.folder.get(), "mp": first_number(self.mp.get()),
-                       "seconds": self.seconds.get(), "steps": first_number(self.steps.get()),
+                       "seconds": self.seconds.get(), "mode": self.mode_key(),
                        "silent": self.silent.get(), "vary_seed": self.vary_seed.get(),
                        "chain": self.chain.get(),
                        "auto_merge": self.auto_merge.get(),
@@ -579,8 +592,7 @@ class App(OutputMixin, FolderMixin, PromptMixin, RatingMixin, RunMixin):
             return sum(self.durations) / len(self.durations)
         mp = float(first_number(self.mp.get()))
         sec = float(self.seconds.get())
-        st = float(first_number(self.steps.get()))
-        est = BASE_SECONDS * (mp / 0.4) * (sec / 5.0) * (st / 20.0)
+        est = BASE_SECONDS * (mp / 0.4) * (sec / 5.0) * MODE_TIME[self.mode_key()]
         if not self.models_warm:
             est += FIRST_LOAD_SECONDS
         return est

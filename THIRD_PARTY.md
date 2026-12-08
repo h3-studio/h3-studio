@@ -4,7 +4,9 @@
 
 | ソフト | 取得元 | ライセンス |
 | --- | --- | --- |
-| ComfyUI portable v0.30.0 | github.com/comfyanonymous/ComfyUI | GPL-3.0 |
+| ComfyUI portable v0.46.0 | github.com/Comfy-Org/ComfyUI | GPL-3.0 |
+| ComfyUI-piFlow（コミット f259c78） | github.com/Lakonik/ComfyUI-piFlow | Apache-2.0 |
+| pi-H3 1.5 のアダプター（Lakonik/pi-H3） | huggingface.co/Lakonik/pi-H3 | MiniMax H3 のモデルと同じ利用規約（MiniMax H3 Community License） |
 | MiniMax H3 のモデル（Comfy-Org/MiniMax-H3） | huggingface.co/Comfy-Org/MiniMax-H3 | MiniMax H3 Community License（商用利用可。年間売上 2,000万ドルを超える製品・サービスで使う場合は MiniMax の書面の許諾が必要） |
 | FFmpeg 8.1.2（gyan.dev の essentials ビルド・GPL 版） | github.com/GyanD/codexffmpeg | GPL-3.0 |
 | 7-Zip（7zr.exe） | github.com/ip7z/7zip | LGPL-2.1（一部 BSD） |

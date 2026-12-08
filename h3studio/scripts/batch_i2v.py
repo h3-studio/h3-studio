@@ -32,6 +32,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -40,6 +41,8 @@ if HERE not in sys.path:
 import h3s_names as NM  # noqa: E402
 import h3s_i18n  # noqa: E402
 from h3s_i18n import _  # noqa: E402
+import h3s_modes as MODES  # noqa: E402
+from prompt_wrap import wrap_prompt  # noqa: E402
 
 h3s_i18n.init_from_env()
 
@@ -230,7 +233,7 @@ def with_suffix(prompt, suffix):
     return f"{prompt}\n{suffix}" if suffix else prompt
 
 
-def build_workflow(image_rel, prompt, mp, length, steps, seed, prefix, silent):
+def _normal_workflow(image_rel, prompt, mp, length, steps, seed, prefix, silent):
     wf = {
         "6": {"class_type": "UNETLoader",
               "inputs": {"unet_name": DIFFUSION, "weight_dtype": "default"}},
@@ -270,6 +273,43 @@ def build_workflow(image_rel, prompt, mp, length, steps, seed, prefix, silent):
                     "inputs": {"samples": ["14", 0], "vae": ["24", 0]}}
         wf["91"]["inputs"]["audio"] = ["23", 0]
     return wf
+
+
+def _pi_workflow(image_rel, prompt, mp, length, mode, seed, prefix, silent):
+    """pi-H3 1.5（DWD・Spark なし）。公式 pi-H3-1_5-DWD のワークフローと同じ組み方。
+    画像・文・長さ・seed・保存は ふつうと同じノード番号のまま、生成の部分だけを入れ替える。"""
+    steps = MODES.MODE_STEPS[mode]
+    wf = _normal_workflow(image_rel, prompt, mp, length, steps, seed, prefix, silent)
+    wf["30"] = {"class_type": "Load LakonLab Adapter",
+                "inputs": {"model": ["6", 0], "adapter_name": MODES.ADAPTERS[mode],
+                           "adapter_strength": 1.0}}
+    wf["31"] = {"class_type": "MiniMaxH3SigmaShift",
+                "inputs": {"model": ["30", 0], "shift_video": 12.0, "shift_audio": 3.0}}
+    wf["17"]["inputs"]["sampler_name"] = "euler"
+    wf["9"] = {"class_type": "pi-Flow Scheduler",
+               "inputs": {"model": ["31", 0], "steps": steps, "min_raw_t": 0.0,
+                          "max_raw_t": 1.0, "final_step_size_scale": 0.5}}
+    wf["16"]["inputs"]["model"] = ["31", 0]
+    wf["10"] = {"class_type": "DWD Decode", "inputs": {"samples": ["14", 0]}}
+    return wf
+
+
+def build_workflow(image_rel, prompt, mp, length, steps, seed, prefix, silent, mode="normal"):
+    if mode == "normal":
+        return _normal_workflow(image_rel, prompt, mp, length, steps, seed, prefix, silent)
+    return _pi_workflow(image_rel, prompt, mp, length, mode, seed, prefix, silent)
+
+
+PI_NODES = ("pi-Flow Scheduler", "Load LakonLab Adapter", "DWD Decode")
+
+
+def pi_nodes_ready():
+    """ComfyUI に pi-H3 の部品（ComfyUI-piFlow）が読み込まれているか。"""
+    try:
+        return all(name in api("/object_info/" + urllib.parse.quote(name), timeout=10)
+                   for name in PI_NODES)
+    except Exception:
+        return False
 
 
 def api(path, payload=None, timeout=30):
@@ -392,6 +432,8 @@ def main():
     ap.add_argument("--mp", type=float, default=0.4, help="メガピクセル (推奨0.4〜0.6)")
     ap.add_argument("--seconds", type=float, default=5.0)
     ap.add_argument("--steps", type=int, default=20)
+    ap.add_argument("--mode", choices=MODES.MODE_VALUES, default="normal",
+                    help="速さ: normal（ふつう・--steps のステップ数）/ fast（高速・4）/ fastest（最速・2）")
     ap.add_argument("--seed", type=int, default=None, help="固定したい場合のみ")
     ap.add_argument("--merge-dest", default=None,
                     help="まとめた動画の置き場所（省略時は保存先の「まとめ」フォルダ）")
@@ -422,6 +464,7 @@ def main():
     STOPFILE = args.stopfile
     STOPAFTER = args.stopafter
     suffix = " ".join(args.suffix.split())     # 改行や続く空白は1つにまとめる
+    steps = args.steps if args.mode == "normal" else MODES.MODE_STEPS[args.mode]
 
     if not args.folder:
         print(_("画像の入ったフォルダを指定してください。"))
@@ -435,6 +478,9 @@ def main():
         api("/system_stats", timeout=5)
     except Exception:
         print(_("ComfyUI に接続できません。H3 動画スタジオを開き直してください。"))
+        return 1
+    if args.mode != "normal" and not pi_nodes_ready():
+        print(_("高速モードの部品が読み込めませんでした。ふつうで作るか、アプリを開き直して準備をやり直してください。"))
         return 1
 
     if args.mp < 0.2:
@@ -539,7 +585,7 @@ def main():
 
     # このフォルダをどの設定で処理したかを残す（次回、設定が変わったか判定するため）
     try:
-        json.dump({"mp": args.mp, "seconds": args.seconds, "steps": args.steps,
+        json.dump({"mp": args.mp, "seconds": args.seconds, "steps": steps, "mode": args.mode,
                    "silent": bool(args.silent), "length": length},
                   open(os.path.join(out_dir, "run_settings.json"), "w", encoding="utf-8"),
                   ensure_ascii=False)
@@ -548,10 +594,11 @@ def main():
     print(_("フォルダ: {folder}", folder=folder))
     if args.silent:
         print(_("画像 {n} 枚 / {mp}MP / {frames}フレーム({sec:.1f}秒) / steps={steps} / 音声なし",
-                n=len(images), mp=args.mp, frames=length, sec=length / 24, steps=args.steps))
+                n=len(images), mp=args.mp, frames=length, sec=length / 24, steps=steps))
     else:
         print(_("画像 {n} 枚 / {mp}MP / {frames}フレーム({sec:.1f}秒) / steps={steps} / 音声あり",
-                n=len(images), mp=args.mp, frames=length, sec=length / 24, steps=args.steps))
+                n=len(images), mp=args.mp, frames=length, sec=length / 24, steps=steps))
+    print(_("速さ: {mode}（{steps}ステップ）", mode=_(MODES.MODE_LABELS[args.mode]), steps=steps))
     nprompts = max(j["of"] for j in jobs)
     if nprompts > 1:
         per = nprompts * max(1, args.count)
@@ -600,6 +647,7 @@ def main():
         cur_var = 1
         cur_vars = 1
         made_in_img = False      # 今の組（写真×組）で新しく作った動画があるか
+        shown_wrap = False
 
         def merge_now(img, of, var=None, nvars=1):
             """1組（プロンプト1→最後まで）ができたら、つないだ動画を1本にまとめる。"""
@@ -696,9 +744,15 @@ def main():
                                  os.path.join(input_sub, j["img"]))
                     copied.add(j["img"])
                 image_rel = f"batch/{fname}/{j['img']}"
-            wf = build_workflow(image_rel, with_suffix(j["prompt"], suffix), args.mp, length,
-                                args.steps, j["seed"], f"{prefix_base}/{j['name']}",
-                                args.silent)
+            if args.mode == "normal":
+                text = with_suffix(j["prompt"], suffix)
+            else:
+                text = wrap_prompt(j["prompt"], suffix)
+                if not shown_wrap:
+                    print("  " + _("高速用に整えた文: {prompt}", prompt=text.replace("\n", " ")))
+                    shown_wrap = True
+            wf = build_workflow(image_rel, text, args.mp, length, steps, j["seed"],
+                                f"{prefix_base}/{j['name']}", args.silent, mode=args.mode)
 
             body = j["prompt"].replace("\n", " ")
             print(f"[ACTIVE] {j['img']}")

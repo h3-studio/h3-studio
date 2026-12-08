@@ -166,3 +166,69 @@ def test_english_output_when_h3s_lang_is_en(tmp_path):
     assert "[TOTAL] 1" in r.stdout
     jp = re.compile(r"[぀-ヿ一-鿿]")
     assert [ln for ln in r.stdout.splitlines() if jp.search(ln)] == []
+
+
+import json
+
+
+def test_fast_mode_builds_pi_workflow_and_wraps_prompt(tmp_path):
+    folder = make_folder(tmp_path, ["A calm lake. Sound: wind"])
+    with FakeComfy(str(tmp_path / "comfy" / "ComfyUI")) as comfy:
+        r, out = run(tmp_path, comfy, folder, "--mode", "fast", "--suffix", "Fixed camera.")
+        assert r.returncode == 0, r.stdout + r.stderr
+        wf = comfy.prompts[0]
+    kinds = {v["class_type"] for v in wf.values()}
+    assert {"Load LakonLab Adapter", "MiniMaxH3SigmaShift", "pi-Flow Scheduler", "DWD Decode"} <= kinds
+    assert "BasicScheduler" not in kinds and "VAEDecode" not in kinds
+    adapter = next(v for v in wf.values() if v["class_type"] == "Load LakonLab Adapter")
+    assert adapter["inputs"]["adapter_name"] == "pi_h3_1_5_4step_dwd_adapter_int8_convrot.safetensors"
+    assert adapter["inputs"]["adapter_strength"] == 1.0
+    sched = next(v for v in wf.values() if v["class_type"] == "pi-Flow Scheduler")
+    assert sched["inputs"]["steps"] == 4 and sched["inputs"]["final_step_size_scale"] == 0.5
+    shift = next(v for v in wf.values() if v["class_type"] == "MiniMaxH3SigmaShift")
+    assert (shift["inputs"]["shift_video"], shift["inputs"]["shift_audio"]) == (12.0, 3.0)
+    assert wf["17"]["inputs"]["sampler_name"] == "euler"
+    text = wf["104"]["inputs"]["prompt"]
+    assert text.startswith("integrated_multimodal_description: [Shot 1]")
+    assert "A calm lake. Fixed camera." in text and "overall_soundscape: wind." in text
+    assert "高速用に整えた文" in r.stdout and "高速（4ステップ）" in r.stdout
+    st = json.load(open(out / "run_settings.json", encoding="utf-8"))
+    assert st["mode"] == "fast" and st["steps"] == 4
+    rows = list(csv.reader(open(out / "batch_log.csv", encoding="utf-8-sig")))
+    assert rows[1][3] == "A calm lake. Sound: wind"           # 記録は元の文
+
+
+def test_fastest_silent_has_no_audio_nodes(tmp_path):
+    folder = make_folder(tmp_path, ["A calm lake."])
+    with FakeComfy(str(tmp_path / "comfy" / "ComfyUI")) as comfy:
+        r, out = run(tmp_path, comfy, folder, "--mode", "fastest", "--silent")
+        assert r.returncode == 0, r.stdout + r.stderr
+        wf = comfy.prompts[0]
+    kinds = [v["class_type"] for v in wf.values()]
+    assert "VAEDecodeAudio" not in kinds and "audio" not in wf["91"]["inputs"]
+    sched = next(v for v in wf.values() if v["class_type"] == "pi-Flow Scheduler")
+    assert sched["inputs"]["steps"] == 2
+    adapter = next(v for v in wf.values() if v["class_type"] == "Load LakonLab Adapter")
+    assert adapter["inputs"]["adapter_name"].startswith("pi_h3_1_5_2step")
+
+
+def test_normal_mode_is_unchanged(tmp_path):
+    folder = make_folder(tmp_path, ["A calm lake."])
+    with FakeComfy(str(tmp_path / "comfy" / "ComfyUI")) as comfy:
+        r, out = run(tmp_path, comfy, folder)
+        assert r.returncode == 0, r.stdout + r.stderr
+        wf = comfy.prompts[0]
+    assert wf["9"]["class_type"] == "BasicScheduler" and wf["9"]["inputs"]["steps"] == 20
+    assert wf["10"]["class_type"] == "VAEDecode"
+    assert wf["104"]["inputs"]["prompt"] == "A calm lake."
+    st = json.load(open(out / "run_settings.json", encoding="utf-8"))
+    assert st["mode"] == "normal" and st["steps"] == 20
+
+
+def test_fast_mode_stops_when_pi_nodes_are_missing(tmp_path):
+    folder = make_folder(tmp_path, ["A calm lake."])
+    with FakeComfy(str(tmp_path / "comfy" / "ComfyUI"), pi_nodes=False) as comfy:
+        r, out = run(tmp_path, comfy, folder, "--mode", "fast")
+        assert r.returncode == 1
+        assert comfy.prompts == []
+    assert "高速モードの部品が読み込めませんでした" in r.stdout

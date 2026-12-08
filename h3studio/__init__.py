@@ -2,4 +2,4 @@
 from h3studio.scripts.h3s_i18n import N_
 
 APP_NAME = N_("H3 動画スタジオ")     # 表示するときは _(APP_NAME)
-VERSION = "1.1.0"
+VERSION = "1.2.0"

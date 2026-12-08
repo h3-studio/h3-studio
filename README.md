@@ -27,7 +27,7 @@ Rough speed: one 0.4MP, 5-second video takes about 4 minutes (on an RTX 4070 SUP
    click "More info" → "Run anyway" (this appears because the app is not digitally signed).
 3. In the setup window, choose the install folder, then click "Check this PC" → "Start setup".
    Before setup starts, a window asks you to confirm the install folder.
-   ComfyUI and the H3 models (about 45GB) are downloaded and installed automatically. If you stop partway, the next run picks up where it left off.
+   ComfyUI and the H3 models (about 50GB) are downloaded and installed automatically. If you stop partway, the next run picks up where it left off.
 4. Finally, one test video is made. If that works, setup is complete.
 
 ### How to use
@@ -45,6 +45,21 @@ Existing `動画` and `まとめ` folders from earlier versions keep being used 
 Main features: the prompt library (save prompts you use often), ○/× ratings and a rating summary, several videos from one image,
 "Chain clips" (continue from the last frame of the previous video), merging and joining videos and removing audio,
 stopping partway and skipping a single video.
+
+### Speed (Normal / Fast / Fastest)
+
+Choose how videos are made with "Speed" (standard size, about 5 seconds; measured on an RTX 4070 SUPER).
+
+| Speed | Time | Best for |
+| --- | --- | --- |
+| Normal | about 4 min | Any kind of image |
+| Fast | about 1 min 20 s | Photos |
+| Fastest | about 50 s | Photos, quick tests |
+
+Fast and Fastest use pi-H3 1.5 (Lakonik/pi-H3 and ComfyUI-piFlow). Illustrations may turn photo-like, so make illustrations with "Normal".
+In Fast and Fastest, the app reshapes your prompt into a fixed format before using it, so the camera does not zoom in on its own even with a short prompt.
+
+If you used v1.1 or earlier, ComfyUI is updated the first time you open v1.2 (about 6GB download; your existing models of about 40GB are kept).
 
 ### Language
 
@@ -134,7 +149,7 @@ Found a translation mistake? Please open an Issue.
 2. ダブルクリックで開きます。「Windows によって PC が保護されました」と出たら、
    「詳細情報」→「実行」を押してください（電子署名をしていないため出ます）。
 3. 準備画面で置き場所を選び、「PCを調べる」→「準備を始める」を押します。始める前に置き場所を確かめる画面が出ます。
-   ComfyUI と H3 のモデル（約45GB）を自動でダウンロードして置きます。途中で止めても続きから取れます。
+   ComfyUI と H3 のモデル（約50GB）を自動でダウンロードして置きます。途中で止めても続きから取れます。
 4. 最後に試しの動画を1本作って、動けば準備完了です。
 
 ### 使い方
@@ -153,6 +168,21 @@ Found a translation mistake? Please open an Issue.
 主な機能: 保管庫（よく使うプロンプトを保存）、○×の評価と集計、1枚の画像から何本も作る、
 前の動画の最後の場面から続きを作る「つなげて作る」、動画をまとめる・繋げる・音を消す、
 途中で止める・1本だけ飛ばす。
+
+### 速さ（ふつう・高速・最速）
+
+「速さ」で作り方を選べます（標準の大きさ・5秒の目安。RTX 4070 SUPER で計った値）。
+
+| 速さ | 目安 | 向いているもの |
+| --- | --- | --- |
+| ふつう | 約4分 | どんな画像でも |
+| 高速 | 約1分20秒 | 写真 |
+| 最速 | 約50秒 | 写真・試し作り |
+
+高速と最速は pi-H3 1.5（Lakonik/pi-H3・ComfyUI-piFlow）を使います。絵（イラスト）の画像は写真のように変わることがあるので、絵は「ふつう」で作ってください。
+高速・最速では、短い文でもカメラが勝手に寄らないよう、アプリが文を決まった書式に整えてから使います。
+
+v1.1 以前から使っている人は、v1.2 を初めて開いたときに ComfyUI を新しくします（約6GB のダウンロード。今のモデル約40GB はそのまま使います）。
 
 ### 画面の言語
 
@@ -237,8 +267,23 @@ H3 视频工作室是一款 Windows 应用：只需选择装有图片的文件�
 
 1. 从 [Releases](../../releases) 下载 `H3VideoStudio.exe`。
 2. 双击打开。如果出现“Windows 已保护你的电脑”，请点击“更多信息”→“仍要运行”（因为应用没有数字签名）。
-3. 在准备窗口中选择安装位置，然后点击“检查电脑”→“开始准备”。会自动下载并安装 ComfyUI 和 H3 模型（约 45GB）。中途停止后，下次会从中断处继续。
+3. 在准备窗口中选择安装位置，然后点击“检查电脑”→“开始准备”。会自动下载并安装 ComfyUI 和 H3 模型（约 50GB）。中途停止后，下次会从中断处继续。
 4. 最后会生成一个测试视频，能正常生成即表示准备完成。
+
+### 速度（普通・快速・极速）
+
+可以通过“速度”选择生成方式（标准尺寸、约 5 秒的视频；在 RTX 4070 SUPER 上测得）。
+
+| 速度 | 大致用时 | 适合 |
+| --- | --- | --- |
+| 普通 | 约 4 分钟 | 任何图片 |
+| 快速 | 约 1 分 20 秒 | 照片 |
+| 极速 | 约 50 秒 | 照片、试做 |
+
+“快速”和“极速”使用 pi-H3 1.5（Lakonik/pi-H3 和 ComfyUI-piFlow）。插画类图片可能会变得像照片，所以插画请用“普通”生成。
+在“快速”和“极速”中，即使提示词很短，应用也会先把它整理成固定格式再使用，以免镜头自行拉近。
+
+如果你之前使用的是 v1.1 或更早版本，首次打开 v1.2 时会更新 ComfyUI（需下载约 6GB；现有约 40GB 的模型会继续使用）。
 
 ### 切换界面语言
 
@@ -271,8 +316,23 @@ H3 동영상 스튜디오는 이미지가 들어 있는 폴더를 고르고 프�
 
 1. [Releases](../../releases)에서 `H3VideoStudio.exe`를 다운로드합니다.
 2. 더블 클릭해 실행합니다. "Windows의 PC 보호" 화면이 나오면 "추가 정보" → "실행"을 누르세요 (디지털 서명이 없어서 표시됩니다).
-3. 준비 화면에서 설치 위치를 고르고 "PC 확인" → "준비 시작"을 누릅니다. ComfyUI와 H3 모델(약 45GB)을 자동으로 다운로드해 설치합니다. 도중에 멈춰도 다음에 이어서 받을 수 있습니다.
+3. 준비 화면에서 설치 위치를 고르고 "PC 확인" → "준비 시작"을 누릅니다. ComfyUI와 H3 모델(약 50GB)을 자동으로 다운로드해 설치합니다. 도중에 멈춰도 다음에 이어서 받을 수 있습니다.
 4. 마지막으로 테스트 동영상을 1개 만들어 보고, 정상적으로 만들어지면 준비가 완료됩니다.
+
+### 속도 (보통・빠름・가장 빠름)
+
+"속도"로 만드는 방식을 고를 수 있습니다 (표준 크기, 5초 기준. RTX 4070 SUPER에서 측정한 값).
+
+| 속도 | 소요 시간 | 적합한 용도 |
+| --- | --- | --- |
+| 보통 | 약 4분 | 어떤 이미지든 |
+| 빠름 | 약 1분 20초 | 사진 |
+| 가장 빠름 | 약 50초 | 사진, 시험 제작 |
+
+"빠름"과 "가장 빠름"은 pi-H3 1.5(Lakonik/pi-H3 및 ComfyUI-piFlow)를 사용합니다. 일러스트 이미지는 사진처럼 바뀔 수 있으니 일러스트는 "보통"으로 만드세요.
+"빠름"과 "가장 빠름"에서는 짧은 문장이라도 카메라가 멋대로 다가가지 않도록, 앱이 문장을 정해진 형식으로 정리한 뒤에 사용합니다.
+
+v1.1 이전부터 사용하던 분은 v1.2를 처음 열 때 ComfyUI를 새로 받습니다(약 6GB 다운로드. 기존 모델 약 40GB는 그대로 사용합니다).
 
 ### 화면 언어 바꾸기
 

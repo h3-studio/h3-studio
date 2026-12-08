@@ -174,3 +174,12 @@ def test_main_uses_saved_language(tmp_path, monkeypatch):
     M.main([])
     assert I.current_language() == "en"
     assert shown == ["H3 Video Studio"]
+
+
+def test_decide_finishes_a_stopped_upgrade_first(tmp_path, monkeypatch):
+    import os
+    seen = []
+    monkeypatch.setattr(installer, "recover_upgrade", lambda home: seen.append(home.root))
+    monkeypatch.setattr(installer, "missing_steps", lambda home: [])
+    assert M.decide(str(tmp_path)) == "app"
+    assert seen == [os.path.abspath(str(tmp_path))]

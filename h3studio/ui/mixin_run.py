@@ -130,7 +130,7 @@ class RunMixin:
         cmd = [R.PY, "-u", "-s", R.BATCH, self.folder.get(),
                "--mp", first_number(self.mp.get()),
                "--seconds", self.seconds.get(),
-               "--steps", first_number(self.steps.get()),
+               "--mode", self.mode_key(),
                "--stopfile", self.stopfile,
                "--stopafter", self.stopafter]
         if self.silent.get():
@@ -154,17 +154,17 @@ class RunMixin:
         out_dir = self.out_dir_for(self.folder.get())
         if self.silent.get():
             self.write(_("設定: {mp}MP / {seconds}秒（実際 {real:.1f}秒 = {n}フレーム） / "
-                         "{steps}ステップ / 音声なし / 1枚あたり {total}本（{prompts}本×{sets}組） / "
+                         "速さ {mode} / 音声なし / 1枚あたり {total}本（{prompts}本×{sets}組） / "
                          "保存先 {dest}",
                          mp=first_number(self.mp.get()), seconds=self.seconds.get(),
-                         real=n / 24, n=n, steps=first_number(self.steps.get()),
+                         real=n / 24, n=n, mode=self.mode.get(),
                          total=total, prompts=n_prompts, sets=self.sets_count(), dest=out_dir))
         else:
             self.write(_("設定: {mp}MP / {seconds}秒（実際 {real:.1f}秒 = {n}フレーム） / "
-                         "{steps}ステップ / 音声あり / 1枚あたり {total}本（{prompts}本×{sets}組） / "
+                         "速さ {mode} / 音声あり / 1枚あたり {total}本（{prompts}本×{sets}組） / "
                          "保存先 {dest}",
                          mp=first_number(self.mp.get()), seconds=self.seconds.get(),
-                         real=n / 24, n=n, steps=first_number(self.steps.get()),
+                         real=n / 24, n=n, mode=self.mode.get(),
                          total=total, prompts=n_prompts, sets=self.sets_count(), dest=out_dir))
         if suffix:
             self.write(_("末尾に足す文: {suffix}", suffix=suffix))

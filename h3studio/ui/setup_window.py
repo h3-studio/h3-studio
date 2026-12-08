@@ -40,6 +40,10 @@ class SetupWindow:
         self.closing = False
         self.close_deadline = 0.0
         self.log_lines = []
+        self.place_hint = None
+        self.upgrade = bool(home_dir) and os.path.isdir(home_dir) and installer.is_upgrade(Home(home_dir))
+        if self.upgrade:
+            self.home = Home(home_dir)
         root.geometry("760x620+40+20")
         self.build()
         self.root.after(100, self.poll)
@@ -60,25 +64,35 @@ class SetupWindow:
         self.lang_cb.bind("<MouseWheel>", lambda e: "break")     # ホイールで言語が変わらないように
         if self.running:
             self.lang_cb.configure(state="disabled")
-        ttk.Label(self.root, text=_("{app} を使う準備をします", app=_(APP_NAME)),
-                  font=ui_font(13, bold=True)).pack(
-            anchor="w", **pad)
-        ttk.Label(self.root, justify="left", text=(
-            _("動画を作るための ComfyUI と MiniMax H3 のモデル（合わせて約45GB）を、"
-              "下のフォルダにダウンロードして置きます。\n"
-              "回線によっては数時間かかります。途中で止めても、次は続きから取ります。"))).pack(
-            anchor="w", padx=12)
+        if self.upgrade:
+            ttk.Label(self.root, text=_("{app} を新しくします", app=_(APP_NAME)),
+                      font=ui_font(13, bold=True)).pack(anchor="w", **pad)
+            ttk.Label(self.root, justify="left", wraplength=720, text=_(
+                "v1.2 では高速モードが使えるようになりました。そのために ComfyUI を新しくし、部品を足します。\n"
+                "ダウンロードは約 {gb:.1f}GB、ディスクの空きは約 {need}GB 要ります。"
+                "今のモデル（約40GB）はそのまま使います。",
+                gb=installer.download_gb(self.home), need=installer.need_disk_gb(self.home))).pack(
+                anchor="w", padx=12)
+        else:
+            ttk.Label(self.root, text=_("{app} を使う準備をします", app=_(APP_NAME)),
+                      font=ui_font(13, bold=True)).pack(
+                anchor="w", **pad)
+            ttk.Label(self.root, justify="left", text=(
+                _("動画を作るための ComfyUI と MiniMax H3 のモデル（合わせて約50GB）を、"
+                  "下のフォルダにダウンロードして置きます。\n"
+                  "回線によっては数時間かかります。途中で止めても、次は続きから取ります。"))).pack(
+                anchor="w", padx=12)
 
-        row = ttk.Frame(self.root)
-        row.pack(fill="x", **pad)
-        ttk.Label(row, text=_("置き場所")).pack(side="left")
-        ttk.Entry(row, textvariable=self.dir_var).pack(side="left", fill="x", expand=True, padx=6)
-        ttk.Button(row, text=_("選ぶ…"), command=self.pick_dir).pack(side="left")
-        ttk.Button(row, text=_("PCを調べる"), command=self.do_check).pack(side="left", padx=(6, 0))
-        self.place_hint = ttk.Label(self.root, foreground="gray", justify="left", text=(
-            _("外付けのハードディスクより、PC の中の SSD に置くと、動画づくりが速くなります"
-              "（モデルの読み込みが速いため）。")))
-        self.place_hint.pack(anchor="w", padx=12)
+            row = ttk.Frame(self.root)
+            row.pack(fill="x", **pad)
+            ttk.Label(row, text=_("置き場所")).pack(side="left")
+            ttk.Entry(row, textvariable=self.dir_var).pack(side="left", fill="x", expand=True, padx=6)
+            ttk.Button(row, text=_("選ぶ…"), command=self.pick_dir).pack(side="left")
+            ttk.Button(row, text=_("PCを調べる"), command=self.do_check).pack(side="left", padx=(6, 0))
+            self.place_hint = ttk.Label(self.root, foreground="gray", justify="left", text=(
+                _("外付けのハードディスクより、PC の中の SSD に置くと、動画づくりが速くなります"
+                  "（モデルの読み込みが速いため）。")))
+            self.place_hint.pack(anchor="w", padx=12)
 
         self.tree = ttk.Treeview(self.root, columns=("value", "ok"), height=3)
         self.tree.heading("#0", text=_("項目"))
@@ -88,10 +102,12 @@ class SetupWindow:
         self.tree.column("value", width=420)
         self.tree.column("ok", width=80, anchor="center")
         self.tree.tag_configure("bad", foreground="#c62828")
-        self.tree.pack(fill="x", padx=12)
+        if not self.upgrade:
+            self.tree.pack(fill="x", padx=12)
         self.advice = ttk.Label(self.root, text="", foreground="#c62828", justify="left",
                                 wraplength=720)
-        self.advice.pack(anchor="w", padx=12, pady=(4, 0))
+        if not self.upgrade:
+            self.advice.pack(anchor="w", padx=12, pady=(4, 0))
 
         prog = ttk.LabelFrame(self.root, text=_("進み具合"))
         prog.pack(fill="x", **pad)
@@ -121,7 +137,10 @@ class SetupWindow:
         # 言語を変えて作り直したときも、今までの状態に戻す
         home = getattr(self, "home", None)
         have_checks = getattr(self, "checks", None) is not None
-        self.start_btn.configure(text=_("続きから始める") if home else _("準備を始める"))
+        if self.upgrade:
+            self.start_btn.configure(text=_("始める"))
+        else:
+            self.start_btn.configure(text=_("続きから始める") if home else _("準備を始める"))
         if self.running:
             self.start_btn.configure(state="disabled")
             self.stop_btn.configure(state="normal")
@@ -202,10 +221,10 @@ class SetupWindow:
                                   for c in bad)),
                 parent=self.root):
             return
-        home = Home(self.dir_var.get())
+        home = self.home if self.upgrade else Home(self.dir_var.get())
         if getattr(self, "home", None) is None and not messagebox.askyesno(
                 _("置き場所の確認"),
-                _("ここに約45GBを置きます。\n\n{root}\n\n"
+                _("ここに約50GBを置きます。\n\n{root}\n\n"
                   "外付けのハードディスクより、PC の中の SSD に置くと動画づくりが速くなります。\n"
                   "別の場所にするときは「いいえ」を押して、置き場所を選び直してください。\n\n"
                   "この場所で準備を始めますか？", root=home.root), parent=self.root):
